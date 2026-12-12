@@ -35,6 +35,36 @@ class TreeSitterAdapterTest < Minitest::Test
     assert mode.respond_to?(:tree_sitter_language)
   end
 
+  def test_falls_back_to_original_highlight_when_parser_or_tree_is_missing
+    klass = Class.new(Textbringer::Mode) do
+      def highlight(ctx)
+        [:original, ctx]
+      end
+
+      extend Textbringer::TreeSitterAdapter::ClassMethods
+      use_tree_sitter :ruby
+    end
+    mode = klass.new(Textbringer::MockBuffer.new)
+    mode.stub(:get_parser, nil) do
+      assert_equal [:original, :ctx], mode.highlight(:ctx)
+    end
+    parser = Minitest::Mock.new
+    parser.expect(:parse_string, nil, [nil, ""])
+    mode.stub(:get_parser, parser) do
+      assert_equal [:original, :ctx], mode.highlight(:ctx)
+    end
+    parser.verify
+  end
+
+  def test_html_properties_are_enabled_at_level_4
+    mode = create_test_mode(:html)
+    assert_nil mode.send(:node_type_to_face, :tag_name)
+    Textbringer::CONFIG[:tree_sitter_highlight_level] = 4
+    assert_equal :property, mode.send(:node_type_to_face, :tag_name)
+    Textbringer::CONFIG[:tree_sitter_enabled_features] = [:comment]
+    assert_nil mode.send(:node_type_to_face, :tag_name)
+  end
+
   # highlight initialization
   def test_custom_highlight_initializes_highlight_hashes
     window = Textbringer::Window.new

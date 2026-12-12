@@ -167,7 +167,7 @@ This shows both curated (built-in) and user-defined languages.
 # Level 1: comment, string only
 # Level 2: + keyword, type, constant
 # Level 3: + function_name, variable, number (default)
-# Level 4: + operator, punctuation, builtin
+# Level 4: + operator, punctuation, builtin, property
 
 CONFIG[:tree_sitter_highlight_level] = 4
 ```

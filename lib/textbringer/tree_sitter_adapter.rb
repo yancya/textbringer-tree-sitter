@@ -10,7 +10,7 @@ module Textbringer
       %i[comment string],                    # Level 1: minimal
       %i[keyword type constant],             # Level 2: basic
       %i[function_name variable number],     # Level 3: standard (default)
-      %i[operator punctuation builtin]       # Level 4: everything
+      %i[operator punctuation builtin property] # Level 4: everything
     ].freeze
 
     module ClassMethods
@@ -48,7 +48,7 @@ module Textbringer
         return unless can_highlight?
 
         parser = get_parser
-        return unless parser
+        return super(ctx) unless parser
 
         # Same logic as textbringer core: use base_pos as the reference point
         base_pos = buffer.point_min
@@ -57,7 +57,7 @@ module Textbringer
         # Incremental parsing: reuse previous Tree if content unchanged
         old_tree = get_cached_tree(buffer, buffer_text)
         tree = parser.parse_string(old_tree, buffer_text)
-        return unless tree
+        return super(ctx) unless tree
 
         # Cache the new Tree
         cache_tree(buffer, tree, buffer_text)

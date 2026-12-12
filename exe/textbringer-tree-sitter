@@ -135,7 +135,10 @@ module TextbringerTreeSitterCLI
 
     def initialize(name, config)
       @name = name.to_s
-      @source = config[:source] || config["source"] || :github
+      raise ArgumentError, "Expected a mapping" unless config.is_a?(Hash)
+
+      @source = (config[:source] || config["source"] || :github).to_s.to_sym
+      raise ArgumentError, "Unknown source: #{@source}" unless faveod? || github?
 
       if @source == :faveod
         # Faveod prebuilt - no repo needed
@@ -256,9 +259,11 @@ module TextbringerTreeSitterCLI
         yaml = YAML.load_file(user_config_file)
         return {} unless yaml.is_a?(Hash)
 
-        yaml.transform_keys(&:to_s).map do |name, config|
-          [name, LanguageConfig.new(name, config)]
-        end.to_h
+        yaml.each_with_object({}) do |(name, config), languages|
+          languages[name.to_s] = LanguageConfig.new(name, config)
+        rescue ArgumentError => e
+          warn "Warning: Skipping language #{name}: #{e.message}"
+        end
       rescue => e
         warn "Warning: Failed to load user config: #{e.message}"
         {}
@@ -596,7 +601,7 @@ module TextbringerTreeSitterCLI
         puts "To install manually:"
         puts "  1. Download from https://github.com/Faveod/tree-sitter-parsers/releases"
         puts "  2. Extract to #{parser_dir}"
-        return
+        return false
       end
 
       puts "Installing all Faveod prebuilt parsers..."
@@ -616,7 +621,7 @@ module TextbringerTreeSitterCLI
           end
         rescue OpenURI::HTTPError => e
           puts "  Error: Failed to download: #{e.message}"
-          return
+          return false
         end
 
         # Verify checksum
@@ -624,13 +629,13 @@ module TextbringerTreeSitterCLI
           verify_checksum(tarball, url)
         rescue => e
           puts "  Error: #{e.message}"
-          return
+          return false
         end
 
         extract_dir = File.join(tmpdir, "extracted")
         FileUtils.mkdir_p(extract_dir)
         unless extract_tarball(tarball, extract_dir)
-          return
+          return false
         end
 
         FileUtils.mkdir_p(parser_dir)
@@ -651,6 +656,7 @@ module TextbringerTreeSitterCLI
 
       puts ""
       puts "Done!"
+      true
     end
 
     def node_map_dir
@@ -906,12 +912,12 @@ module TextbringerTreeSitterCLI
             puts "Using default node_map for #{lang_normalized} (included in gem)"
           else
             puts ""
-            generate_node_map(lang)
+            success = generate_node_map(lang)
           end
         end
         exit(success ? 0 : 1)
       when "get-all"
-        get_all
+        exit(get_all ? 0 : 1)
       when "generate-map"
         lang = args[1]
         if lang.nil?

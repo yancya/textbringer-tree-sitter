@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "stringio"
 
 # Load the CLI module
 load File.expand_path("../exe/textbringer-tree-sitter", __dir__)
@@ -103,6 +104,73 @@ class TestLanguageConfig < Minitest::Test
     assert_equal "main", user_langs["elixir"].branch
     assert_equal "maxxnino/tree-sitter-zig", user_langs["zig"].repo
     assert_equal "master", user_langs["zig"].branch
+  end
+
+  def test_yaml_sources_and_invalid_entries_are_handled_individually
+    cli = TextbringerTreeSitterCLI
+    FileUtils.mkdir_p(File.dirname(cli.user_config_file))
+    File.write(cli.user_config_file, <<~YAML)
+      groovy:
+        source: faveod
+      broken:
+        branch: main
+      zig:
+        source: github
+        repo: example/tree-sitter-zig
+    YAML
+
+    languages = nil
+    _, err = capture_io { languages = cli.load_user_languages }
+    assert_equal %w[groovy zig], languages.keys
+    assert languages["groovy"].faveod?
+    assert languages["zig"].github?
+    assert_includes err, "broken"
+  end
+
+  def test_get_exits_with_failure_when_map_generation_fails
+    cli = TextbringerTreeSitterCLI
+    cli.stub(:get_parser, true) do
+      cli.stub(:generate_node_map, false) do
+        capture_io do
+          assert_equal 1, assert_raises(SystemExit) { cli.run(%w[get markdown]) }.status
+          assert_equal 0, assert_raises(SystemExit) { cli.run(%w[get markdown --no-map]) }.status
+        end
+      end
+    end
+  end
+
+  def test_get_all_exits_with_failure_on_download_error
+    error = OpenURI::HTTPError.new("download failed", nil)
+    with_download(->(*) { raise error }) do
+      capture_io do
+        assert_equal 1, assert_raises(SystemExit) { TextbringerTreeSitterCLI.run(["get-all"]) }.status
+      end
+    end
+  end
+
+  def test_get_all_reports_installation_and_checksum_and_extraction_failures
+    cli = TextbringerTreeSitterCLI
+    filename = "libtree-sitter-ruby#{cli.dylib_ext}"
+    archive = StringIO.new
+    Zlib::GzipWriter.wrap(archive) do |gz|
+      Gem::Package::TarWriter.new(gz) do |tar|
+        tar.add_file_simple(filename, 0o644, 4) { |io| io.write("test") }
+      end
+    end
+
+    payload = archive.string
+    download = ->(*, &block) { block.call(StringIO.new(payload)) }
+    with_download(download) do
+      capture_io do
+        assert_equal 0, assert_raises(SystemExit) { cli.run(["get-all"]) }.status
+        assert_equal "test", File.read(File.join(cli.parser_dir, filename))
+
+        payload = "not a gzip archive"
+        assert_equal 1, assert_raises(SystemExit) { cli.run(["get-all"]) }.status
+        File.delete(cli.checksums_file)
+        assert_equal 1, assert_raises(SystemExit) { cli.run(["get-all"]) }.status
+      end
+    end
   end
 
   def test_load_user_languages_malformed
@@ -256,5 +324,16 @@ class TestLanguageConfig < Minitest::Test
 
     assert_match(/already exists/, out)
     assert_equal "existing: content", File.read(config_file)
+  end
+
+  private
+
+  def with_download(download)
+    URI.stub(:open, download) do
+      previous = ENV.delete("TEXTBRINGER_TREE_SITTER_NO_DOWNLOAD")
+      yield
+    ensure
+      ENV["TEXTBRINGER_TREE_SITTER_NO_DOWNLOAD"] = previous
+    end
   end
 end
