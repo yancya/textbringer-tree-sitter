@@ -11,6 +11,8 @@ Tree-sitter based syntax highlighting plugin for Textbringer.
 
 ## Installation
 
+Version 3.0 requires Ruby 3.3 or later and Textbringer 25 or later.
+
 ```ruby
 gem 'textbringer-tree-sitter'
 ```
