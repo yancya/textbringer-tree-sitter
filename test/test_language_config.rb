@@ -222,6 +222,29 @@ class TestLanguageConfig < Minitest::Test
     end
   end
 
+  def test_get_preserves_edited_node_map_until_explicit_regeneration
+    require "tree_sitter"
+    cli = TextbringerTreeSitterCLI
+    FileUtils.mkdir_p(cli.parser_dir)
+    FileUtils.touch(File.join(cli.parser_dir, "libtree-sitter-markdown#{cli.dylib_ext}"))
+    path = File.join(cli.node_map_dir, "markdown.rb")
+    language = Struct.new(:symbol_count).new(0)
+
+    cli.stub(:get_parser, true) do
+      TreeSitter::Language.stub(:load, language) do
+        capture_io do
+          assert_predicate assert_raises(SystemExit) { cli.run(%w[get markdown]) }, :success?
+          generated = File.read(path)
+          File.write(path, "# custom mapping\n")
+          assert_predicate assert_raises(SystemExit) { cli.run(%w[get markdown]) }, :success?
+          assert_equal "# custom mapping\n", File.read(path)
+          assert_predicate assert_raises(SystemExit) { cli.run(%w[generate-map markdown]) }, :success?
+          assert_equal generated, File.read(path)
+        end
+      end
+    end
+  end
+
   def test_init_config_file_exists
     config_file = TextbringerTreeSitterCLI.user_config_file
     FileUtils.mkdir_p(File.dirname(config_file))

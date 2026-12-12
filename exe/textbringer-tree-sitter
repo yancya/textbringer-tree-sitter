@@ -689,7 +689,7 @@ module TextbringerTreeSitterCLI
       end
     end
 
-    def generate_node_map(language)
+    def generate_node_map(language, overwrite: false)
       # Normalize language name to handle aliases
       normalized = Textbringer::TreeSitter::LanguageAliases.normalize(language)
       lang = normalized.to_s.gsub("-", "_")
@@ -780,7 +780,12 @@ module TextbringerTreeSitterCLI
       # Write to file
       FileUtils.mkdir_p(node_map_dir)
       dest_path = File.join(node_map_dir, "#{lang}.rb")
-      File.write(dest_path, output)
+      begin
+        File.open(dest_path, overwrite ? "w" : "wx") { |file| file.write(output) }
+      rescue Errno::EEXIST
+        puts "Keeping existing node map: #{dest_path}"
+        return true
+      end
 
       puts "Generated node map: #{dest_path}"
       puts "  Mapped: #{mappings.values.flatten.size} nodes"
@@ -914,7 +919,7 @@ module TextbringerTreeSitterCLI
           puts "Usage: textbringer-tree-sitter generate-map <lang>"
           exit 1
         end
-        success = generate_node_map(lang)
+        success = generate_node_map(lang, overwrite: true)
         exit(success ? 0 : 1)
       when "path"
         puts parser_dir
