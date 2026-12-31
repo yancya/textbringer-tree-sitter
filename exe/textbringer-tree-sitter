@@ -1030,13 +1030,9 @@ module TextbringerTreeSitterCLI
         success = get_parser(lang)
         if success && !skip_map
           # Skip languages that already have a default node_map
-          default_node_map_languages = %w[
-            bash c cobol crystal csharp elixir groovy haml hcl html java javascript
-            json pascal php python ruby rust sql swift yaml
-          ]
           # Normalize for comparison
           lang_normalized = Textbringer::TreeSitter::LanguageAliases.normalize(lang)
-          if default_node_map_languages.include?(lang_normalized)
+          if Textbringer::TreeSitter::NodeMaps.available_languages.include?(lang_normalized.to_sym)
             puts ""
             puts "Using default node_map for #{lang_normalized} (included in gem)"
           else
