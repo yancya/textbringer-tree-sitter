@@ -56,13 +56,25 @@ class TreeSitterAdapterTest < Minitest::Test
     parser.verify
   end
 
-  def test_html_properties_are_enabled_at_level_4
+  # Issue #88: :property must be enabled at the default level
+  def test_html_properties_are_enabled_at_default_level
+    mode = create_test_mode(:html)
+    assert_equal :property, mode.send(:node_type_to_face, :tag_name)
+    assert_equal :property, mode.send(:node_type_to_face, :attribute_name)
+  end
+
+  def test_html_properties_are_disabled_below_level_3
+    Textbringer::CONFIG[:tree_sitter_highlight_level] = 2
     mode = create_test_mode(:html)
     assert_nil mode.send(:node_type_to_face, :tag_name)
-    Textbringer::CONFIG[:tree_sitter_highlight_level] = 4
-    assert_equal :property, mode.send(:node_type_to_face, :tag_name)
+  end
+
+  def test_html_properties_follow_enabled_features_override
     Textbringer::CONFIG[:tree_sitter_enabled_features] = [:comment]
+    mode = create_test_mode(:html)
     assert_nil mode.send(:node_type_to_face, :tag_name)
+    Textbringer::CONFIG[:tree_sitter_enabled_features] = [:property]
+    assert_equal :property, mode.send(:node_type_to_face, :tag_name)
   end
 
   # highlight initialization
@@ -163,6 +175,7 @@ class TreeSitterAdapterTest < Minitest::Test
     assert_includes faces, :type
     assert_includes faces, :constant
     refute_includes faces, :function_name
+    refute_includes faces, :property
   end
 
   def test_enabled_faces_at_level_3_default
@@ -176,6 +189,7 @@ class TreeSitterAdapterTest < Minitest::Test
     assert_includes faces, :function_name
     assert_includes faces, :variable
     assert_includes faces, :number
+    assert_includes faces, :property
     refute_includes faces, :operator
     refute_includes faces, :punctuation
   end
@@ -193,6 +207,19 @@ class TreeSitterAdapterTest < Minitest::Test
     assert_includes faces, :operator
     assert_includes faces, :punctuation
     assert_includes faces, :builtin
+    assert_includes faces, :property
+  end
+
+  # Every face that has a default definition must be reachable through some
+  # level, otherwise node maps can use a face that never shows up (issue #88).
+  def test_every_default_face_belongs_to_a_highlight_level
+    Textbringer::Face.clear_all
+    defined = []
+    Textbringer::Face.stub(:define, ->(name, **) { defined << name }) do
+      Textbringer::TreeSitterConfig.define_default_faces
+    end
+
+    assert_equal defined.sort, Textbringer::TreeSitterAdapter::HIGHLIGHT_LEVELS.flatten.sort
   end
 
   def test_node_type_to_face_respects_level
@@ -512,6 +539,72 @@ class TreeSitterAdapterTest < Minitest::Test
     assert_includes types, "quote_char"
   end
 
+  # Textbringer's highlight model is flat: the end of any highlighted range
+  # turns the colour off, even inside an enclosing range. So once a sibling
+  # with another face has been painted, the parent no longer covers what
+  # follows, and a leaf with the parent's face has to be painted on its own.
+  # (HTML: element -> tag_name, attribute_value, ..., tag_name; issue #88)
+  def test_visit_node_yields_same_face_leaf_once_parent_range_was_interrupted
+    mode = create_test_mode(:ruby)
+    node_map = { element: :property, tag_name: :property, attribute_value: :string }
+
+    open_name = MockNode.new("tag_name", 1, 4, [])
+    value = MockNode.new("attribute_value", 11, 14, [])
+    close_name = MockNode.new("tag_name", 17, 20, [])
+    element = MockNode.new("element", 0, 21, [open_name, value, close_name])
+
+    yielded = []
+    mode.send(:visit_node, element, node_map) do |node, start_byte, end_byte|
+      yielded << [node.type, start_byte, end_byte]
+    end
+
+    assert_equal [["element", 0, 21], ["attribute_value", 11, 14], ["tag_name", 17, 20]], yielded
+  end
+
+  # A sibling whose face is disabled is never painted, so it does not
+  # interrupt the parent range and the following leaf stays covered.
+  def test_visit_node_keeps_same_face_leaf_covered_when_sibling_face_is_disabled
+    Textbringer::CONFIG[:tree_sitter_enabled_features] = %i[string]
+    mode = create_test_mode(:ruby)
+    node_map = { parent_string: :string, op: :operator, child_esc: :string }
+
+    op = MockNode.new("op", 3, 4, [])
+    child_esc = MockNode.new("child_esc", 10, 15, [])
+    parent_string = MockNode.new("parent_string", 0, 20, [op, child_esc])
+
+    yielded = []
+    mode.send(:visit_node, parent_string, node_map) do |node, start_byte, end_byte|
+      yielded << node.type
+    end
+
+    assert_equal %w[parent_string op], yielded
+  end
+
+  # End-to-end check of issue #88 against the real HTML parser
+  def test_html_tag_and_attribute_names_are_painted_by_default
+    skip "HTML parser not installed" unless parser_available?(:html)
+    skip "tree_sitter gem not available" unless tree_sitter_available?
+
+    text = %(<div class="a"><p id="x">hi</p></div>\n)
+    faces = painted_faces(:html, text)
+
+    %w[div p].each do |tag|
+      offsets = []
+      text.scan(/(?<=<|<\/)#{tag}\b/) { offsets << Regexp.last_match.begin(0) }
+      assert_equal 2, offsets.size
+      offsets.each do |offset|
+        assert_equal [:property] * tag.bytesize, faces[offset, tag.bytesize],
+          "tag name #{tag.inspect} at #{offset} is not painted as :property"
+      end
+    end
+    %w[class id].each do |attr|
+      offset = text.index(attr)
+      assert_equal [:property] * attr.bytesize, faces[offset, attr.bytesize],
+        "attribute name #{attr.inspect} is not painted as :property"
+    end
+    assert_equal %i[string string string], faces[text.index('"a"'), 3]
+  end
+
   def test_visit_node_without_node_map_yields_only_leaves
     mode = create_test_mode(:ruby)
 
@@ -539,6 +632,24 @@ class TreeSitterAdapterTest < Minitest::Test
 
     def child(index)
       children[index]
+    end
+  end
+
+  # Replays highlight_on/highlight_off the way Textbringer::Window#redisplay
+  # does and returns the face name in effect at every byte offset.
+  def painted_faces(language, text)
+    buffer = Textbringer::MockBuffer.new
+    buffer.content = text
+    buffer.mode = create_test_mode(language)
+    window = Textbringer::Window.new(buffer)
+    window.highlight
+
+    current = nil
+    Array.new(text.bytesize) do |offset|
+      current = nil if window.highlight_off[offset]
+      face = window.highlight_on[offset]
+      current = face.name if face
+      current
     end
   end
 

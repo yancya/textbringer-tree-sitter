@@ -9,8 +9,8 @@ module Textbringer
     HIGHLIGHT_LEVELS = [
       %i[comment string],                    # Level 1: minimal
       %i[keyword type constant],             # Level 2: basic
-      %i[function_name variable number],     # Level 3: standard (default)
-      %i[operator punctuation builtin property] # Level 4: everything
+      %i[function_name variable number property], # Level 3: standard (default)
+      %i[operator punctuation builtin]       # Level 4: everything
     ].freeze
 
     module ClassMethods
@@ -156,24 +156,40 @@ module Textbringer
         end
       end
 
-      def visit_node(node, node_map = nil, covered_face: nil, &block)
+      # +painted+ tracks the range most recently handed to the block with an
+      # enabled face. Textbringer's highlight model is flat (the end of any
+      # range turns the colour off, even inside an enclosing range), so that
+      # range is the only one still in effect while walking in document order.
+      def visit_node(node, node_map = nil, covered_face: nil, painted: { face: nil, end_byte: 0 }, &block)
         my_face = node_map&.[](node.type.to_sym)
 
         if node.child_count == 0
-          # Leaf node: skip yield if already covered by the same face as parent
-          block.call(node, node.start_byte, node.end_byte) unless my_face && my_face == covered_face
+          # Leaf node: skip yield only while the parent's range with the same
+          # face is still in effect. Once a sibling with another face has been
+          # painted, the parent no longer covers this leaf.
+          still_covered = my_face && my_face == covered_face &&
+            painted[:face] == my_face && node.start_byte < painted[:end_byte]
+          yield_node(node, my_face, painted, &block) unless still_covered
         else
           # Non-leaf node: yield if in node_map and face differs from parent
           if my_face && my_face != covered_face
-            block.call(node, node.start_byte, node.end_byte)
+            yield_node(node, my_face, painted, &block)
           end
           # Recurse into children (propagate this node's face)
           child_covered = my_face || covered_face
           node.child_count.times do |i|
             child = node.child(i)
-            visit_node(child, node_map, covered_face: child_covered, &block) if child
+            visit_node(child, node_map, covered_face: child_covered, painted: painted, &block) if child
           end
         end
+      end
+
+      def yield_node(node, face, painted)
+        yield node, node.start_byte, node.end_byte
+        return unless face && enabled_faces.include?(face)
+
+        painted[:face] = face
+        painted[:end_byte] = node.end_byte
       end
 
       def node_type_to_face(node_type)

@@ -168,3 +168,10 @@ cp libtree-sitter-hcl.dylib ~/.textbringer/parsers/darwin-arm64/
 
 - [textbringer-rouge](https://github.com/yancya/textbringer-rouge) - Window モンキーパッチの実装パターン
 - [Faveod/tree-sitter-parsers](https://github.com/Faveod/tree-sitter-parsers) - prebuilt parsers の配布元
+
+## ハイライト実装の注意点（セッション知見）
+
+- **Textbringer のハイライトはフラットモデル**。`HighlightContext#highlight` は `highlight_on[start] = face` / `highlight_off[end] = true` を立てるだけで、`Window#redisplay` は off を見たら色を消す。入れ子の範囲はスタックされないので、**内側の範囲が終わると外側の色も消える**（外側は再開しない）。
+- そのため `visit_node` の「親と同じ face の子は yield しない」重複抑止は、親の範囲がまだ生きている間しか成り立たない。別 face の兄弟が塗られた後のリーフは自前で塗る必要がある（#88。HTML の `tag_name` / `attribute_name` が 267/267 個塗られていなかった）。
+- NodeMap の `:property` には `document` / `program` / `element` のようなコンテナノードが大量に入っている。コンテナは「開始位置から最初の別 face の子が終わるまで」しか塗られないので、未マップの括弧などに色がにじむ（サンプル実測でインクの 0.1〜2.8%）。face をレベルに足すときは実バッファでの見た目を確認すること。
+- 見た目の検証は、テストの `painted_faces` ヘルパー（on/off を `redisplay` と同じ順で再生してバイトごとの face を返す）を使うと `node_type_to_face` だけのテストでは見えない不具合を拾える。
