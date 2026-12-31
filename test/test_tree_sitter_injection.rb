@@ -367,4 +367,325 @@ class TestTreeSitterInjection < Minitest::Test
     assert_equal ["SELECT a, xxxxxxxx FROM dual\n"], parser.texts
     assert_equal Textbringer::Face[:keyword], ctx.highlight_on[29]
   end
+
+  def test_self_injection_when_content_type_equals_node_type
+    # ERB's :content nodes are self-injected rather than wrapping a separate child.
+    Textbringer::TreeSitter::InjectionMaps.register(
+      :"embedded-template",
+      [{ node_type: :content, content: :content, language: :html }]
+    )
+    Textbringer::TreeSitter::NodeMaps.register(:html, { tag_name: :keyword })
+
+    erb_mode_class = Class.new(Textbringer::Mode)
+    erb_mode_class.extend(Textbringer::TreeSitterAdapter::ClassMethods)
+    erb_mode_class.use_tree_sitter(:erb)
+    erb_mode = erb_mode_class.new
+    erb_buffer = Textbringer::MockBuffer.new
+    erb_buffer.mode = erb_mode
+
+    host = FakeNode.new(:content, 5, 15)
+    root = FakeNode.new(:template, 0, 100, [host])
+
+    inner_root = FakeNode.new(:tag_name, 0, 10)
+    fake_tree = FakeTree.new(inner_root)
+    erb_mode.define_singleton_method(:get_injected_parser) { |_lang| FakeParser.new(fake_tree) }
+
+    source = " " * 100
+    ctx = Textbringer::HighlightContext.new(
+      buffer: erb_buffer,
+      highlight_start: 0,
+      highlight_end: source.bytesize,
+      highlight_on: {},
+      highlight_off: {}
+    )
+    erb_mode.send(:highlight_injections, ctx, root, source, 0)
+
+    assert_equal Textbringer::Face[:keyword], ctx.highlight_on[5]
+    assert_equal true, ctx.highlight_off[15]
+  end
+
+  FakeNodeWithPoints = Struct.new(:type, :start_byte, :end_byte, :start_point, :end_point, :children) do
+    def child_count
+      (children || []).size
+    end
+
+    def child(i)
+      children[i]
+    end
+  end
+
+  class RecordingRangeParser
+    attr_reader :included_ranges_history, :texts
+
+    def initialize(tree, raise_on_parse: false)
+      @tree = tree
+      @raise_on_parse = raise_on_parse
+      @included_ranges_history = []
+      @texts = []
+    end
+
+    def included_ranges=(ranges)
+      @included_ranges_history << ranges
+    end
+
+    def parse_string(_old_tree, text)
+      @texts << text
+      raise "parse boom" if @raise_on_parse
+
+      @tree
+    end
+  end
+
+  def test_combine_ranges_uses_included_ranges_and_clips_nodes_across_gaps
+    require "tree_sitter"
+
+    Textbringer::TreeSitter::InjectionMaps.register(
+      :"embedded-template",
+      [{ node_type: :content, content: :content, language: :html, combine: :ranges }]
+    )
+    Textbringer::TreeSitter::NodeMaps.register(:html, {
+      document: :keyword, # container: must NOT paint punctuation/gaps
+      comment: :comment
+    })
+
+    erb_mode_class = Class.new(Textbringer::Mode)
+    erb_mode_class.extend(Textbringer::TreeSitterAdapter::ClassMethods)
+    erb_mode_class.use_tree_sitter(:"embedded-template")
+    erb_mode = erb_mode_class.new
+    erb_buffer = Textbringer::MockBuffer.new
+    erb_buffer.mode = erb_mode
+
+    # Source: "<!-- hi <%= name %> -->"
+    # content 1: [0, 8)  "<!-- hi "
+    # ERB tag:   [8, 19) "<%= name %>"
+    # content 2: [19, 23) " -->"
+    source = "<!-- hi <%= name %> -->"
+    pt = ->(col) { p = TreeSitter::Point.new; p.row = 0; p.column = col; p }
+    c1 = FakeNodeWithPoints.new(:content, 0, 8, pt.call(0), pt.call(8), [])
+    c2 = FakeNodeWithPoints.new(:content, 19, 23, pt.call(19), pt.call(23), [])
+    root = FakeNode.new(:template, 0, source.bytesize, [c1, c2])
+
+    # HTML parser sees one comment leaf spanning [0, 23) across the excluded ERB gap.
+    html_tree = FakeTree.new(
+      FakeNode.new(:document, 0, 23, [
+        FakeNode.new(:comment, 0, 23)
+      ])
+    )
+    parser = RecordingRangeParser.new(html_tree)
+    erb_mode.define_singleton_method(:get_injected_parser) { |_lang| parser }
+
+    ctx = Textbringer::HighlightContext.new(
+      buffer: erb_buffer,
+      highlight_start: 0,
+      highlight_end: source.bytesize,
+      highlight_on: {},
+      highlight_off: {}
+    )
+    erb_mode.send(:highlight_injections, ctx, root, source, 100)
+
+    # Set ranges once, parsed full source once, then reset to [].
+    assert_equal 2, parser.included_ranges_history.size
+    assert_equal [[0, 8], [19, 23]],
+      parser.included_ranges_history.first.map { |r| [r.start_byte, r.end_byte] }
+    assert_equal [], parser.included_ranges_history.last
+    assert_equal [source], parser.texts
+
+    # Highlight is clipped to [0, 8) and [19, 23) (shifted by base_pos=100),
+    # leaving the excluded ERB range [8, 19) untouched.
+    assert_equal Textbringer::Face[:comment], ctx.highlight_on[100]
+    assert_equal true, ctx.highlight_off[108]
+    assert_equal Textbringer::Face[:comment], ctx.highlight_on[119]
+    assert_equal true, ctx.highlight_off[123]
+    (108...119).each { |pos| assert_nil ctx.highlight_on[pos] }
+  end
+
+  def test_combine_ranges_resets_included_ranges_even_when_parse_raises
+    require "tree_sitter"
+
+    Textbringer::TreeSitter::InjectionMaps.register(
+      :"embedded-template",
+      [{ node_type: :content, content: :content, language: :html, combine: :ranges }]
+    )
+
+    erb_mode_class = Class.new(Textbringer::Mode)
+    erb_mode_class.extend(Textbringer::TreeSitterAdapter::ClassMethods)
+    erb_mode_class.use_tree_sitter(:"embedded-template")
+    erb_mode = erb_mode_class.new
+    erb_buffer = Textbringer::MockBuffer.new
+    erb_buffer.mode = erb_mode
+
+    source = "<p>hi</p>"
+    pt = ->(col) { p = TreeSitter::Point.new; p.row = 0; p.column = col; p }
+    c1 = FakeNodeWithPoints.new(:content, 0, source.bytesize, pt.call(0), pt.call(source.bytesize), [])
+    root = FakeNode.new(:template, 0, source.bytesize, [c1])
+
+    parser = RecordingRangeParser.new(nil, raise_on_parse: true)
+    erb_mode.define_singleton_method(:get_injected_parser) { |_lang| parser }
+
+    ctx = Textbringer::HighlightContext.new(
+      buffer: erb_buffer,
+      highlight_start: 0,
+      highlight_end: source.bytesize,
+      highlight_on: {},
+      highlight_off: {}
+    )
+    assert_raises(RuntimeError) do
+      erb_mode.send(:highlight_injections, ctx, root, source, 0)
+    end
+    assert_equal [], parser.included_ranges_history.last
+  end
+
+  def test_combine_ranges_falls_back_when_parser_has_no_included_ranges
+    Textbringer::TreeSitter::InjectionMaps.register(
+      :"embedded-template",
+      [{ node_type: :content, content: :content, language: :html, combine: :ranges }]
+    )
+    Textbringer::TreeSitter::NodeMaps.register(:html, { tag_name: :keyword })
+
+    erb_mode_class = Class.new(Textbringer::Mode)
+    erb_mode_class.extend(Textbringer::TreeSitterAdapter::ClassMethods)
+    erb_mode_class.use_tree_sitter(:"embedded-template")
+    erb_mode = erb_mode_class.new
+    erb_buffer = Textbringer::MockBuffer.new
+    erb_buffer.mode = erb_mode
+
+    source = "<p><%= x %></p>"
+    c1 = FakeNode.new(:content, 0, 3)   # "<p>"
+    c2 = FakeNode.new(:content, 11, 15) # "</p>"
+    root = FakeNode.new(:template, 0, source.bytesize, [c1, c2])
+
+    trees = [
+      FakeTree.new(FakeNode.new(:tag_name, 1, 2)),
+      FakeTree.new(FakeNode.new(:tag_name, 2, 3))
+    ]
+    parser = FakeParser.new(nil)
+    parser.define_singleton_method(:parse_string) { |_old, _text| trees.shift }
+    erb_mode.define_singleton_method(:get_injected_parser) { |_lang| parser }
+
+    ctx = Textbringer::HighlightContext.new(
+      buffer: erb_buffer,
+      highlight_start: 0,
+      highlight_end: source.bytesize,
+      highlight_on: {},
+      highlight_off: {}
+    )
+    erb_mode.send(:highlight_injections, ctx, root, source, 0)
+
+    assert_equal Textbringer::Face[:keyword], ctx.highlight_on[1]
+    assert_equal true, ctx.highlight_off[2]
+    assert_equal Textbringer::Face[:keyword], ctx.highlight_on[13]
+    assert_equal true, ctx.highlight_off[14]
+  end
+
+  def test_combine_join_newline_groups_entries_and_maps_offsets
+    Textbringer::TreeSitter::InjectionMaps.register(
+      :"embedded-template",
+      [
+        { node_type: :directive,        content: :code, language: :ruby, combine: :join_newline },
+        { node_type: :output_directive, content: :code, language: :ruby, combine: :join_newline }
+      ]
+    )
+    Textbringer::TreeSitter::NodeMaps.register(:ruby, {
+      if: :keyword,
+      identifier: :variable,
+      end: :keyword
+    })
+
+    erb_mode_class = Class.new(Textbringer::Mode)
+    erb_mode_class.extend(Textbringer::TreeSitterAdapter::ClassMethods)
+    erb_mode_class.use_tree_sitter(:"embedded-template")
+    erb_mode = erb_mode_class.new
+    erb_buffer = Textbringer::MockBuffer.new
+    erb_buffer.mode = erb_mode
+
+    # "<% if a %><p><%= b %></p><% end %>"
+    # code 1: [2, 8)   " if a "
+    # code 2: [16, 19) " b "
+    # code 3: [27, 32) " end "
+    source = "<% if a %><p><%= b %></p><% end %>"
+    root = FakeNode.new(:template, 0, source.bytesize, [
+      FakeNode.new(:directive, 0, 10, [FakeNode.new(:code, 2, 8)]),
+      FakeNode.new(:output_directive, 13, 21, [FakeNode.new(:code, 16, 19)]),
+      FakeNode.new(:directive, 25, 34, [FakeNode.new(:code, 27, 32)])
+    ])
+
+    # Joined string: " if a \n b \n end "
+    #   seg 0: [0, 6)   -> orig 2   (" if a ")  "if" at [1, 3) -> orig [3, 5)
+    #   sep:   6        "\n"
+    #   seg 1: [7, 10)  -> orig 16  (" b ")     "b"  at [8, 9) -> orig [17, 18)
+    #   sep:   10       "\n"
+    #   seg 2: [11, 16) -> orig 27  (" end ")   "end" at [12, 15) -> orig [28, 31)
+    # Outer container :if spans [1, 15) -- must NOT bleed across segments.
+    ruby_tree = FakeTree.new(
+      FakeNode.new(:if, 1, 15, [
+        FakeNode.new(:if, 1, 3),
+        FakeNode.new(:identifier, 8, 9),
+        FakeNode.new(:end, 12, 15)
+      ])
+    )
+    parser = RecordingParser.new(ruby_tree)
+    erb_mode.define_singleton_method(:get_injected_parser) { |_lang| parser }
+
+    ctx = Textbringer::HighlightContext.new(
+      buffer: erb_buffer,
+      highlight_start: 0,
+      highlight_end: source.bytesize,
+      highlight_on: {},
+      highlight_off: {}
+    )
+    erb_mode.send(:highlight_injections, ctx, root, source, 50)
+
+    assert_equal [" if a \n b \n end "], parser.texts
+    assert_equal Textbringer::Face[:keyword], ctx.highlight_on[53]
+    assert_equal true, ctx.highlight_off[55]
+    assert_equal Textbringer::Face[:variable], ctx.highlight_on[67]
+    assert_equal true, ctx.highlight_off[68]
+    assert_equal Textbringer::Face[:keyword], ctx.highlight_on[78]
+    assert_equal true, ctx.highlight_off[81]
+    # Nothing leaked onto the HTML bytes between tags (orig 10..13 -> 60..63).
+    (60...63).each { |pos| assert_nil ctx.highlight_on[pos] }
+  end
+
+  def test_combine_join_newline_clips_leaf_spanning_synthetic_newline
+    Textbringer::TreeSitter::InjectionMaps.register(
+      :"embedded-template",
+      [{ node_type: :directive, content: :code, language: :ruby, combine: :join_newline }]
+    )
+    Textbringer::TreeSitter::NodeMaps.register(:ruby, { string_content: :string })
+
+    erb_mode_class = Class.new(Textbringer::Mode)
+    erb_mode_class.extend(Textbringer::TreeSitterAdapter::ClassMethods)
+    erb_mode_class.use_tree_sitter(:"embedded-template")
+    erb_mode = erb_mode_class.new
+    erb_buffer = Textbringer::MockBuffer.new
+    erb_buffer.mode = erb_mode
+
+    source = "<% aa %>HTML<% bb %>"
+    # seg 0: [0, 4) -> orig [2, 6)  " aa "
+    # sep:   4      "\n"
+    # seg 1: [5, 9) -> orig [14, 18) " bb "
+    root = FakeNode.new(:template, 0, source.bytesize, [
+      FakeNode.new(:directive, 0, 8, [FakeNode.new(:code, 2, 6)]),
+      FakeNode.new(:directive, 12, 20, [FakeNode.new(:code, 14, 18)])
+    ])
+
+    # Leaf spans [1, 8) across the synthetic newline at index 4.
+    ruby_tree = FakeTree.new(FakeNode.new(:string_content, 1, 8))
+    erb_mode.define_singleton_method(:get_injected_parser) { |_lang| FakeParser.new(ruby_tree) }
+
+    ctx = Textbringer::HighlightContext.new(
+      buffer: erb_buffer,
+      highlight_start: 0,
+      highlight_end: source.bytesize,
+      highlight_on: {},
+      highlight_off: {}
+    )
+    erb_mode.send(:highlight_injections, ctx, root, source, 0)
+
+    assert_equal Textbringer::Face[:string], ctx.highlight_on[3]
+    assert_equal true, ctx.highlight_off[6]
+    assert_equal Textbringer::Face[:string], ctx.highlight_on[14]
+    assert_equal true, ctx.highlight_off[17]
+    (6...14).each { |pos| assert_nil ctx.highlight_on[pos] }
+  end
 end

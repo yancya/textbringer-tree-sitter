@@ -2,6 +2,7 @@
 
 require_relative "language_aliases"
 require_relative "injection_maps/ruby"
+require_relative "injection_maps/embedded_template"
 
 module Textbringer
   module TreeSitter
@@ -11,9 +12,15 @@ module Textbringer
     # Each entry is a Hash:
     #   node_type: Symbol -- the host node type to scan for (e.g. :heredoc_body)
     #   content:   Symbol -- the child node type whose byte range gets the
-    #                        injected highlighting (e.g. :heredoc_content)
+    #                        injected highlighting (e.g. :heredoc_content).
+    #                        When equal to node_type, the host node itself is
+    #                        injected ("self-injection", e.g. ERB :content).
     #   language:  Symbol or Proc(node, source) -- the injected language,
     #                        static or resolved dynamically per match
+    #   combine:   (optional) Symbol -- combine all matching nodes for the same
+    #                        language into a single parse:
+    #                        :ranges       -- Parser#included_ranges= + clip
+    #                        :join_newline -- join slices with "\n" + offset map
     #
     # Two tiers, mirroring NodeMaps: gem-bundled defaults (constants under
     # injection_maps/, e.g. injection_maps/ruby.rb's InjectionMaps::RUBY) and
@@ -46,7 +53,8 @@ module Textbringer
 
         def default_maps
           {
-            ruby: RUBY
+            ruby: RUBY,
+            :"embedded-template" => EMBEDDED_TEMPLATE
           }
         end
 
