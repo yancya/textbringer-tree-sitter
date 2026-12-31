@@ -2,6 +2,7 @@
 
 require_relative "tree_sitter_config"
 require_relative "tree_sitter/node_maps"
+require_relative "tree_sitter/injection_maps"
 
 module Textbringer
   module TreeSitterAdapter
@@ -82,6 +83,8 @@ module Textbringer
           ctx.highlight(base_pos + start_byte, base_pos + end_byte, face)
           highlight_count += 1
         end
+
+        highlight_injections(ctx, tree.root_node, buffer_text, base_pos)
 
         if TreeSitterAdapter.debug?
           File.open("/tmp/tree_sitter_debug.log", "a") do |f|
@@ -212,6 +215,144 @@ module Textbringer
         # Level-based control
         level = CONFIG[:tree_sitter_highlight_level] || 3
         HIGHLIGHT_LEVELS.take(level).flatten
+      end
+
+      # Highlights embedded-language regions (e.g. SQL in a Ruby heredoc).
+      # Depth is intentionally limited to 1: the injected tree is never
+      # scanned for further injections of its own.
+      def highlight_injections(ctx, root_node, source, base_pos)
+        return unless CONFIG.fetch(:tree_sitter_injection, true)
+
+        injections = TreeSitter::InjectionMaps.for(tree_sitter_language)
+        return unless injections
+
+        walk_for_injections(root_node, injections) do |host_node, entry|
+          highlight_single_injection(ctx, host_node, entry, source, base_pos)
+        end
+      end
+
+      def walk_for_injections(node, injections, &block)
+        injections.each do |entry|
+          block.call(node, entry) if node.type.to_sym == entry[:node_type]
+        end
+
+        node.child_count.times do |i|
+          child = node.child(i)
+          walk_for_injections(child, injections, &block) if child
+        end
+      end
+
+      # Placeholder byte for the parts of a host node that are not injected
+      # content (e.g. #{...} between heredoc_content segments). An
+      # identifier-like run keeps the embedded code well-formed
+      # ("FROM #{table} WHERE" parses as "FROM xxxxxxxx WHERE").
+      INJECTION_GAP_MASK = "x"
+
+      def highlight_single_injection(ctx, host_node, entry, source, base_pos)
+        content_nodes = find_children_by_type(host_node, entry[:content])
+        return if content_nodes.empty?
+
+        language = resolve_injection_language(entry[:language], host_node, source)
+        return unless language
+
+        parser = get_injected_parser(language)
+        return unless parser
+
+        text, gaps = injected_text(content_nodes, source)
+        return unless text
+
+        injected_tree = parser.parse_string(nil, text)
+        return unless injected_tree
+
+        # text has the same byte length as the host span it was built from,
+        # so injected offsets map back by adding the span's start.
+        span_start = content_nodes.first.start_byte
+        node_map = TreeSitter::NodeMaps.for(language)
+        visit_node(injected_tree.root_node, node_map) do |node, start_byte, end_byte|
+          next if gaps.any? { |gap_start, gap_end| start_byte < gap_end && gap_start < end_byte }
+
+          face_name = node_type_to_face_for(language, node.type.to_sym)
+          next unless face_name
+          face = Face[face_name]
+          next unless face
+
+          ctx.highlight(
+            base_pos + span_start + start_byte,
+            base_pos + span_start + end_byte,
+            face
+          )
+        end
+      end
+
+      # Direct children only (matches the heredoc_body/heredoc_content shape).
+      def find_children_by_type(node, type)
+        children = []
+        node.child_count.times do |i|
+          child = node.child(i)
+          children << child if child && child.type.to_sym == type
+        end
+        children
+      end
+
+      # Joins the content segments into one text, replacing whatever lies
+      # between them with INJECTION_GAP_MASK. Returns [text, gaps], where
+      # gaps are [start, end) byte ranges relative to the text.
+      def injected_text(content_nodes, source)
+        span_start = content_nodes.first.start_byte
+        text = +""
+        gaps = []
+        previous_end = span_start
+
+        content_nodes.each do |node|
+          if node.start_byte > previous_end
+            gaps << [previous_end - span_start, node.start_byte - span_start]
+            text << (INJECTION_GAP_MASK * (node.start_byte - previous_end))
+          end
+          segment = source.byteslice(node.start_byte, node.end_byte - node.start_byte)
+          return nil unless segment
+
+          text << segment
+          previous_end = node.end_byte
+        end
+
+        [text, gaps]
+      end
+
+      def resolve_injection_language(language_spec, host_node, source)
+        language_spec.respond_to?(:call) ? language_spec.call(host_node, source) : language_spec
+      end
+
+      def get_injected_parser(language)
+        @injected_parsers ||= {}
+        return @injected_parsers[language] if @injected_parsers.key?(language)
+
+        @injected_parsers[language] = load_injected_parser(language)
+      end
+
+      def load_injected_parser(language)
+        return nil unless TreeSitterConfig.parser_available?(language)
+        return nil unless defined?(::TreeSitter)
+
+        parser_path = TreeSitterConfig.parser_path(language)
+        normalized = TreeSitter::LanguageAliases.normalize(language)
+        ts_language = ::TreeSitter::Language.load(normalized, parser_path)
+
+        parser = ::TreeSitter::Parser.new
+        parser.language = ts_language
+        parser
+      rescue LoadError, ::TreeSitter::TreeSitterError, ::TreeSitter::LanguageLoadError
+        nil
+      end
+
+      def node_type_to_face_for(language, node_type)
+        node_map = TreeSitter::NodeMaps.for(language)
+        return nil unless node_map
+
+        face = node_map[node_type]
+        return nil unless face
+        return nil unless enabled_faces.include?(face)
+
+        face
       end
 
     end
