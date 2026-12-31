@@ -19,7 +19,9 @@ module Textbringer
     # injection_maps/, e.g. injection_maps/ruby.rb's InjectionMaps::RUBY) and
     # user-registered custom entries (added via `register`, wiped by `clear`).
     # `for` returns both combined; `clear` only affects the custom tier, so
-    # bundled defaults survive it.
+    # bundled defaults survive it. A custom entry replaces the bundled entry
+    # for the same node_type (so one host node is never injected twice, and
+    # users can override e.g. the heredoc tag resolution).
     module InjectionMaps
       class << self
         def register(language, entries)
@@ -29,7 +31,10 @@ module Textbringer
 
         def for(language)
           normalized = LanguageAliases.to_sym(language)
-          combined = default_entries(normalized) + custom_entries(normalized)
+          custom = custom_entries(normalized)
+          overridden = custom.map { |entry| entry[:node_type] }
+          defaults = default_entries(normalized).reject { |entry| overridden.include?(entry[:node_type]) }
+          combined = defaults + custom
           combined.empty? ? nil : combined
         end
 

@@ -25,8 +25,11 @@ FakeHeredocBody = Struct.new(:children) do
 end
 
 class InjectionMapsRubyTest < Minitest::Test
-  # No InjectionMaps.clear here: :ruby's heredoc injection is a bundled
-  # default (register_default), which clear intentionally leaves alone.
+  # clear only drops custom registrations left behind by other tests (which
+  # would replace the bundled heredoc entry); the bundled default survives.
+  def setup
+    Textbringer::TreeSitter::InjectionMaps.clear
+  end
 
   def entry
     Textbringer::TreeSitter::InjectionMaps.for(:ruby).find { |e| e[:node_type] == :heredoc_body }
@@ -76,6 +79,21 @@ class InjectionMapsRubyTest < Minitest::Test
     # already happens in the engine's get_injected_parser (see S1/#78),
     # so this map doesn't need to duplicate it.
     assert_equal :eos, resolve("EOS")
+  end
+
+def test_resolves_hyphenated_and_underscored_tags
+    assert_equal :csharp, resolve("C_SHARP")
+    assert_equal :"embedded-template", resolve("embedded-template")
+  end
+
+  def test_ignores_tags_that_are_not_plain_language_names
+    # A quoted heredoc tag may hold any text (<<~"../x y"). It ends up in a
+    # parser file name, so only identifier-like tags are resolved.
+    assert_nil resolve("../x y")
+    assert_nil resolve("/etc/passwd")
+    assert_nil resolve("SQL QUERY")
+    assert_nil resolve("日本語")
+    assert_nil resolve("1SQL")
   end
 
   def test_missing_heredoc_end_child_returns_nil

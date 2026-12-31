@@ -60,4 +60,11 @@ class InjectionMapsTest < Minitest::Test
     assert_includes result.map { |e| e[:node_type] }, :heredoc_body
     assert_includes result.map { |e| e[:node_type] }, :c
   end
+
+  def test_custom_entry_replaces_the_bundled_one_for_the_same_node_type
+    custom = { node_type: :heredoc_body, content: :heredoc_content, language: :graphql }
+    Textbringer::TreeSitter::InjectionMaps.register(:ruby, [custom])
+
+    assert_equal [custom], Textbringer::TreeSitter::InjectionMaps.for(:ruby)
+  end
 end

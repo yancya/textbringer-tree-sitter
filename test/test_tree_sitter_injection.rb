@@ -37,6 +37,21 @@ class FakeParser
   end
 end
 
+# Like FakeParser, but keeps the text it was asked to parse.
+class RecordingParser
+  attr_reader :texts
+
+  def initialize(tree)
+    @tree = tree
+    @texts = []
+  end
+
+  def parse_string(_old_tree, text)
+    @texts << text
+    @tree
+  end
+end
+
 class TestTreeSitterInjection < Minitest::Test
   def setup
     Textbringer::Face.clear_all
@@ -274,5 +289,82 @@ class TestTreeSitterInjection < Minitest::Test
     # Both hosts fired (outer's :from_kw face, then inner's :select_kw face
     # overwrote the overlapping start offset since it's processed second).
     assert_equal Textbringer::Face[:keyword], ctx.highlight_on[inner_content.start_byte]
+  end
+
+  # A heredoc with interpolation: tree-sitter-ruby splits the body into
+  # several heredoc_content siblings separated by interpolation nodes.
+  #   source bytes: [10,20) content, [20,28) interpolation, [28,39) content
+  def interpolated_host_root
+    FakeNode.new(:program, 0, 100, [
+      FakeNode.new(:heredoc_body, 10, 42, [
+        FakeNode.new(:heredoc_content, 10, 20),
+        FakeNode.new(:interpolation, 20, 28),
+        FakeNode.new(:heredoc_content, 28, 39),
+        FakeNode.new(:heredoc_end, 39, 42)
+      ])
+    ])
+  end
+
+  def interpolated_source
+    source = +""
+    source << (" " * 10) << "SELECT a, " << "\#{table}" << " FROM dual\n" << "SQL"
+    source << (" " * (100 - source.bytesize))
+  end
+
+  def test_all_content_segments_are_parsed_as_one_text_with_gaps_masked
+    Textbringer::TreeSitter::InjectionMaps.register(:ruby, sql_injection_map)
+    Textbringer::TreeSitter::NodeMaps.register(:sql, { from_kw: :keyword })
+
+    # FROM sits in the second segment, at relative offset 19 of the combined text.
+    parser = RecordingParser.new(FakeTree.new(FakeNode.new(:from_kw, 19, 23)))
+    @mode.define_singleton_method(:get_injected_parser) { |_lang| parser }
+
+    source = interpolated_source
+    ctx = ctx_for(source)
+    @mode.send(:highlight_injections, ctx, interpolated_host_root, source, 0)
+
+    # Same byte length as the host span, so offsets map back 1:1.
+    assert_equal ["SELECT a, xxxxxxxx FROM dual\n"], parser.texts
+    assert_equal Textbringer::Face[:keyword], ctx.highlight_on[29]
+    assert_equal true, ctx.highlight_off[33]
+  end
+
+  def test_injected_highlights_touching_a_masked_gap_are_dropped
+    Textbringer::TreeSitter::InjectionMaps.register(:ruby, sql_injection_map)
+    Textbringer::TreeSitter::NodeMaps.register(:sql, { identifier: :variable, from_kw: :keyword })
+
+    # The placeholder parses as an identifier at relative [10,18): it must
+    # not paint over the host's own highlighting of the interpolation.
+    inner_root = FakeNode.new(:statement, 0, 28, [
+      FakeNode.new(:identifier, 10, 18),
+      FakeNode.new(:from_kw, 19, 23)
+    ])
+    @mode.define_singleton_method(:get_injected_parser) { |_lang| FakeParser.new(FakeTree.new(inner_root)) }
+
+    source = interpolated_source
+    ctx = ctx_for(source)
+    @mode.send(:highlight_injections, ctx, interpolated_host_root, source, 0)
+
+    assert_nil ctx.highlight_on[20]
+    assert_equal Textbringer::Face[:keyword], ctx.highlight_on[29]
+  end
+
+  def test_gap_mask_preserves_byte_length_for_multibyte_gaps
+    Textbringer::TreeSitter::InjectionMaps.register(:ruby, sql_injection_map)
+    Textbringer::TreeSitter::NodeMaps.register(:sql, { from_kw: :keyword })
+
+    # "#{'あ'}" is 8 bytes but 6 characters.
+    source = +""
+    source << (" " * 10) << "SELECT a, " << "\#{'あ'}" << " FROM dual\n" << "SQL"
+    source << (" " * (100 - source.bytesize))
+
+    parser = RecordingParser.new(FakeTree.new(FakeNode.new(:from_kw, 19, 23)))
+    @mode.define_singleton_method(:get_injected_parser) { |_lang| parser }
+
+    ctx = ctx_for(source)
+    @mode.send(:highlight_injections, ctx, interpolated_host_root, source, 0)
+
+    assert_equal ["SELECT a, xxxxxxxx FROM dual\n"], parser.texts
+    assert_equal Textbringer::Face[:keyword], ctx.highlight_on[29]
   end
 end

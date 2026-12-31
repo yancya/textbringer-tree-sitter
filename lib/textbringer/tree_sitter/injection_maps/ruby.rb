@@ -14,6 +14,11 @@ module Textbringer
       # unsupported tag still resolves to a Symbol, and the highlighting
       # engine's get_injected_parser (see tree_sitter_adapter.rb) already
       # skips gracefully when no matching parser is installed.
+      #
+      # A quoted tag may hold any text (<<~"../x y"), and the resolved name
+      # ends up in a parser file name, so only identifier-like tags resolve.
+      RUBY_HEREDOC_TAG_PATTERN = /\A[A-Za-z][A-Za-z0-9_-]*\z/
+
       RUBY_HEREDOC_LANGUAGE_RESOLVER = lambda { |host_node, source|
         tag_node = nil
         host_node.child_count.times do |i|
@@ -23,7 +28,7 @@ module Textbringer
         next nil unless tag_node
 
         tag_text = source.byteslice(tag_node.start_byte, tag_node.end_byte - tag_node.start_byte)
-        next nil if tag_text.nil? || tag_text.empty?
+        next nil unless tag_text&.match?(RUBY_HEREDOC_TAG_PATTERN)
 
         LanguageAliases.to_sym(tag_text.downcase)
       }

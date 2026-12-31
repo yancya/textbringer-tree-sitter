@@ -226,9 +226,15 @@ module Textbringer
         end
       end
 
+      # Placeholder byte for the parts of a host node that are not injected
+      # content (e.g. #{...} between heredoc_content segments). An
+      # identifier-like run keeps the embedded code well-formed
+      # ("FROM #{table} WHERE" parses as "FROM xxxxxxxx WHERE").
+      INJECTION_GAP_MASK = "x"
+
       def highlight_single_injection(ctx, host_node, entry, source, base_pos)
-        content_node = find_child_by_type(host_node, entry[:content])
-        return unless content_node
+        content_nodes = find_children_by_type(host_node, entry[:content])
+        return if content_nodes.empty?
 
         language = resolve_injection_language(entry[:language], host_node, source)
         return unless language
@@ -236,33 +242,64 @@ module Textbringer
         parser = get_injected_parser(language)
         return unless parser
 
-        text = source.byteslice(content_node.start_byte, content_node.end_byte - content_node.start_byte)
+        text, gaps = injected_text(content_nodes, source)
         return unless text
 
         injected_tree = parser.parse_string(nil, text)
         return unless injected_tree
 
+        # text has the same byte length as the host span it was built from,
+        # so injected offsets map back by adding the span's start.
+        span_start = content_nodes.first.start_byte
         node_map = TreeSitter::NodeMaps.for(language)
         visit_node(injected_tree.root_node, node_map) do |node, start_byte, end_byte|
+          next if gaps.any? { |gap_start, gap_end| start_byte < gap_end && gap_start < end_byte }
+
           face_name = node_type_to_face_for(language, node.type.to_sym)
           next unless face_name
           face = Face[face_name]
           next unless face
 
           ctx.highlight(
-            base_pos + content_node.start_byte + start_byte,
-            base_pos + content_node.start_byte + end_byte,
+            base_pos + span_start + start_byte,
+            base_pos + span_start + end_byte,
             face
           )
         end
       end
 
-      def find_child_by_type(node, type)
+      # Direct children only (matches the heredoc_body/heredoc_content shape).
+      def find_children_by_type(node, type)
+        children = []
         node.child_count.times do |i|
           child = node.child(i)
-          return child if child && child.type.to_sym == type
+          children << child if child && child.type.to_sym == type
         end
-        nil
+        children
+      end
+
+      # Joins the content segments into one text, replacing whatever lies
+      # between them with INJECTION_GAP_MASK. Returns [text, gaps], where
+      # gaps are [start, end) byte ranges relative to the text.
+      def injected_text(content_nodes, source)
+        span_start = content_nodes.first.start_byte
+        text = +""
+        gaps = []
+        previous_end = span_start
+
+        content_nodes.each do |node|
+          if node.start_byte > previous_end
+            gaps << [previous_end - span_start, node.start_byte - span_start]
+            text << (INJECTION_GAP_MASK * (node.start_byte - previous_end))
+          end
+          segment = source.byteslice(node.start_byte, node.end_byte - node.start_byte)
+          return nil unless segment
+
+          text << segment
+          previous_end = node.end_byte
+        end
+
+        [text, gaps]
       end
 
       def resolve_injection_language(language_spec, host_node, source)
