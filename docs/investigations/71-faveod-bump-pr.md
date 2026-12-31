@@ -34,7 +34,7 @@
 
 調査時に Actions の PR 作成許可は有効だった。[GitHub の起動条件](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs) により、標準トークンで開いた PR の CI は書き込み権限者が承認する。現行 CI は Ubuntu の Ruby 3.3、3.4、4.0 で rake test を実行する。parser 不在時にスキップするテストがあるため、候補版の Ruby parser を空の配置先に取得し、ロードと短いコードの解析を必須にする。これは書き込み権限のない CI で行う。
 
-**今回確認した範囲**　main の YAML を解析し、[v5.6 の配布一覧](https://github.com/Faveod/tree-sitter-parsers/releases/tag/v5.6) で上記2種の tar.gz を確認した。Ruby で表の4ファイルをメモリ上で v5.6 に置換すると各1行だけ変わり、再適用で変更はなかった。配布物の実行、workflow の起動、bot による PR 作成は未検証。
+**設計時（#102）に確認した範囲**　main の YAML を解析し、[v5.6 の配布一覧](https://github.com/Faveod/tree-sitter-parsers/releases/tag/v5.6) で上記2種の tar.gz を確認した。Ruby で表の4ファイルをメモリ上で v5.6 に置換すると各1行だけ変わり、再適用で変更はなかった。配布物の実行、workflow の起動、bot による PR 作成は未検証。
 
 **実装時の受け入れ試験**
 
@@ -66,13 +66,24 @@
    - `ruby scripts/faveod_bump_pr.rb open-pr --dry-run`: 既存 PR なし・リモートブランチ `auto/faveod-v5.6` なしを確認し、対象 4 ファイルのみ各 1 行（計 4 行置換）の unified diff と PR タイトル・本文プレビューを出力。`.github/workflows/sync-upstream.yml` は無変更、作業ツリーへの副作用ゼロを確認。
    - `ruby scripts/faveod_bump_pr.rb notify-failure --tag v5.6 --current v5.5 --stage pr-create --dry-run`: 読み取り専用で `<!-- faveod-bump-failure:v5.6 -->` 付き issue 起票計画を確認。
 2. **ローカル bare リポジトリ + stub `gh` での自動テスト**
-   - `test/test_bump_faveod_version.rb`（5 runs, 55 assertions）と `test/test_faveod_bump_pr.rb`（16 runs, 138 assertions）が全件通過。
+   - `test/test_bump_faveod_version.rb`（5 runs, 55 assertions）と `test/test_faveod_bump_pr.rb`（17 runs, 165 assertions）が全件通過。
    - 検証済みケース: 同版 noop、旧版警告終了、`Gem::Version` 数値比較（`v5.10 > v5.5`）、不正タグ/シェル注入文字列拒否、HTTP 500/不正 JSON エラー、配布アセット欠落、代入行欠落/重複時の無変更失敗、CLI `v5.0` 遅れからの 4 ファイル一括更新、dry-run 無副作用、新規 PR 作成と再実行時の head SHA 不変、closed/merged PR 時の非再提案、push 済み・PR 未作成からのツリー一致復旧とツリー不一致時の上書き拒否、`gh pr create` タイムアウト後の再照会回収、作業ツリー汚れ時の拒否、フォールバック issue のページネーション検索・PR 除外・版別 1 件集約。
+
+### 候補版の解析と失敗からの復旧（#113）
+
+**単独でのマージは保留する。** [現行ジョブ](https://github.com/yancya/textbringer-tree-sitter/blob/f41148b/.github/workflows/sync-upstream.yml#L203-L257) はすでに変更対象の `bump_faveod_version.sh` を呼ぶ。4 ファイル化すると workflow 自体の差分はなくなるが、比較元は v5.5 固定のまま、既存 PR を調べる前に強制 push する経路が残る。現行の手動実行で `dry_run=true` を選ぶと Faveod ジョブ全体がスキップされるため、それだけでは試作の検証にならない。
+
+- 実 API で `check --github-output` の出力（current_release=v5.5、latest_release=v5.6、new_release=true、action=bump）を確認。`open-pr --simulate-tag v5.6 --dry-run` でも対象は同じ 4 ファイル。Actions の既定権限は read、PR 作成・承認の設定は有効で、通知用ラベル upstream-sync と dependencies は存在した。実ジョブの書き込み権限は未検証。
+- [v5.6](https://github.com/Faveod/tree-sitter-parsers/releases/tag/v5.6) の tar.gz を取得し、GitHub API の digest と SHA-256 が一致した。macos-arm64 は `3270aef65ae5a6a0b6e9acb77b114d4496a93dd298ec4630355984f0a7d1105b`、linux-x64 は `b9db2c6bb4d36c143fdfbb9a3a09d4170bd1a90098905736da43fbbdc37a9306`。これは今回の手動照合で、試作の check はファイル名だけを検証する。
+- 空の配置先を持つ一時コピーで `bash scripts/bump_faveod_version.sh v5.6` → `bash scripts/download_parsers.sh ruby` を実行。macOS arm64 で取得した dylib は上記配布物内のファイルと一致。Ruby 4.0.10、ruby_tree_sitter 2.1.1 で絶対パスを指定してロードし、ABI 15、`def answer; 42; end` の構文木が program → method、has_error? が false であることを確認。Linux は libtree-sitter-ruby.so が ELF x86-64 であることまで確認した。
+- ローカル bare リポジトリと模擬 gh を使い、毎回 depth 1 の detached HEAD から開始。push 失敗時は PR 作成を呼ばず、次の試行では push 成功後に PR 作成が失敗した。両方とも非ゼロ終了し、通知は同版の issue 1 件とコメント 1 件に集約。復旧と再実行でリモート SHA は不変、PR は 1 件。関連 22 件・220 assertions、全体 `bundle exec rake test` は 272 件・1730 assertions。いずれも失敗・エラー・スキップ 0。
+
+導入前には隔離環境で手動実行から bot の PR 作成、CI 承認、Linux x64 での候補版ロードと同じ解析までを通す。今回これらの外部操作は行っていない。
 
 ### 導入時の workflow 接続案（このドラフトでは `.github/workflows/` 未変更）
 
 導入承認後は `.github/workflows/sync-upstream.yml` の `check-faveod-releases` を以下の最小構成に差し替える（外部値はすべて `env:` 経由で渡し、`${{ ... }}` をシェル/JS 本文に展開しない）:
 
-1. `check-faveod-releases`（`permissions: contents: read`、concurrency group 付与）: `ruby scripts/faveod_bump_pr.rb check --github-output "$GITHUB_OUTPUT"`
-2. `open-faveod-bump-pr`（`needs: check-faveod-releases`、`permissions: contents: write, pull-requests: write`）: `ruby scripts/faveod_bump_pr.rb open-pr --simulate-tag "$TARGET_TAG"`
-3. `notify-faveod-bump-failure`（`if: failure()`、`permissions: issues: write`）: `ruby scripts/faveod_bump_pr.rb notify-failure --tag "$TARGET_TAG" --current "$CURRENT_TAG" --stage open-faveod-bump-pr`
+1. `check-faveod-releases`（`permissions: contents: read`、同版の重複実行を防ぐため workflow 全体に concurrency group を設定）: `ruby scripts/faveod_bump_pr.rb check --github-output "$GITHUB_OUTPUT"`
+2. `open-faveod-bump-pr`（check が bump のときだけ latest_release を TARGET_TAG に渡す。`permissions: contents: write, pull-requests: write`）: `ruby scripts/faveod_bump_pr.rb open-pr --simulate-tag "$TARGET_TAG"`
+3. `notify-faveod-bump-failure`（check と open の両方に依存し、候補確定後の open 失敗時のみ実行。スクリプト取得用に contents: read、通知用に issues: write）: `ruby scripts/faveod_bump_pr.rb notify-failure --tag "$TARGET_TAG" --current "$CURRENT_TAG" --stage open-faveod-bump-pr`

@@ -410,6 +410,52 @@ class TestFaveodBumpPR < Minitest::Test
     refute remote_heads.key?("auto/faveod-v5.6")
   end
 
+  def test_fresh_shallow_checkouts_recover_from_push_and_pr_failures
+    json = write_release_json(tag: "v5.6")
+    output = File.join(@tmpdir, "outputs")
+    _, err, status = run_script("check", "--release-json", json, "--github-output", output)
+    assert status.success?, err
+    values = File.readlines(output, chomp: true).to_h { |line| line.split("=", 2) }
+    assert_equal "bump", values.fetch("action")
+    tag = values.fetch("latest_release")
+    branch = "auto/faveod-#{tag}"
+
+    %w[push pr-create recover rerun].each do |stage|
+      checkout = File.join(@tmpdir, stage)
+      git!("clone", "--depth=1", "--branch", "main", "file://#{@bare_repo}", checkout, chdir: @tmpdir)
+      git!("checkout", "--detach", chdir: checkout)
+      if stage == "push"
+        git!("remote", "set-url", "--push", "origin", File.join(@tmpdir, "missing.git"), chdir: checkout)
+      end
+      write_gh_state(read_gh_state.merge("create_pr_fail" => stage == "pr-create"))
+      before = remote_heads
+      _, err, status = run_script("open-pr", "--simulate-tag", tag, "--release-json", json, chdir: checkout)
+      if %w[push pr-create].include?(stage)
+        refute status.success?
+        if stage == "push"
+          assert_includes err, "missing.git"
+          assert_equal before, remote_heads
+          refute read_gh_calls.any? { |args| args.first(2) == %w[pr create] }
+        else
+          assert_match(/gh pr create failed/, err)
+          assert remote_heads.key?(branch)
+        end
+        assert_empty read_gh_state["prs"]
+        _, err, notified = run_script("notify-failure", "--tag", tag, "--current", values.fetch("current_release"),
+                                      "--stage", stage, chdir: checkout)
+        assert notified.success?, err
+      else
+        assert status.success?, err
+        assert_equal before, remote_heads
+        assert_equal [branch], read_gh_state["prs"].map { |pr| pr["headRefName"] }
+      end
+    end
+    state = read_gh_state
+    assert_equal [300], state["issues_pages"].flatten.map { |issue| issue["number"] }
+    assert_equal [300], state["comments"].map { |comment| comment["number"] }
+    assert_includes state["comments"].first["body"], "pr-create"
+  end
+
   def test_open_pr_retries_pr_create_when_remote_branch_tree_matches
     json = write_release_json(tag: "v5.6")
     state = read_gh_state
