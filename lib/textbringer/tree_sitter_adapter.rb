@@ -144,10 +144,10 @@ module Textbringer
           return nil unless defined?(::TreeSitter)
 
           parser_path = TreeSitterConfig.parser_path(tree_sitter_language)
-          # Normalize language name for TreeSitter::Language.load
-          normalized = TreeSitter::LanguageAliases.normalize(tree_sitter_language)
+          # Normalize to C symbol name (hyphens -> underscores) for Language.load
+          symbol_name = TreeSitter::LanguageAliases.symbol_name(tree_sitter_language)
           language = ::TreeSitter::Language.load(
-            normalized,
+            symbol_name,
             parser_path
           )
 
@@ -217,17 +217,27 @@ module Textbringer
         HIGHLIGHT_LEVELS.take(level).flatten
       end
 
-      # Highlights embedded-language regions (e.g. SQL in a Ruby heredoc).
-      # Depth is intentionally limited to 1: the injected tree is never
-      # scanned for further injections of its own.
+      # Highlights embedded-language regions (e.g. SQL in a Ruby heredoc,
+      # HTML/Ruby in ERB). Depth is intentionally limited to 1: the injected
+      # tree is never scanned for further injections of its own.
       def highlight_injections(ctx, root_node, source, base_pos)
         return unless CONFIG.fetch(:tree_sitter_injection, true)
 
         injections = TreeSitter::InjectionMaps.for(tree_sitter_language)
         return unless injections
 
+        combined_groups = {}
+
         walk_for_injections(root_node, injections) do |host_node, entry|
-          highlight_single_injection(ctx, host_node, entry, source, base_pos)
+          if entry[:combine]
+            collect_combined_injection(combined_groups, host_node, entry, source)
+          else
+            highlight_single_injection(ctx, host_node, entry, source, base_pos)
+          end
+        end
+
+        combined_groups.each do |(language, combine), content_nodes|
+          highlight_combined_injection(ctx, language, combine, content_nodes, source, base_pos)
         end
       end
 
@@ -249,7 +259,7 @@ module Textbringer
       INJECTION_GAP_MASK = "x"
 
       def highlight_single_injection(ctx, host_node, entry, source, base_pos)
-        content_nodes = find_children_by_type(host_node, entry[:content])
+        content_nodes = injection_content_nodes(host_node, entry)
         return if content_nodes.empty?
 
         language = resolve_injection_language(entry[:language], host_node, source)
@@ -281,6 +291,185 @@ module Textbringer
             base_pos + span_start + end_byte,
             face
           )
+        end
+      end
+
+      # Self-injection when content == node_type (e.g. ERB's :content leaf);
+      # otherwise direct children matching entry[:content].
+      def injection_content_nodes(host_node, entry)
+        if entry[:content] == entry[:node_type]
+          [host_node]
+        else
+          find_children_by_type(host_node, entry[:content])
+        end
+      end
+
+      def collect_combined_injection(combined_groups, host_node, entry, source)
+        content_nodes = injection_content_nodes(host_node, entry)
+        return if content_nodes.empty?
+
+        language = resolve_injection_language(entry[:language], host_node, source)
+        return unless language
+
+        normalized = TreeSitter::LanguageAliases.to_sym(language)
+        key = [normalized, entry[:combine]]
+        (combined_groups[key] ||= []).concat(content_nodes)
+      end
+
+      def highlight_combined_injection(ctx, language, combine, content_nodes, source, base_pos)
+        case combine
+        when :ranges
+          highlight_combined_ranges(ctx, language, content_nodes, source, base_pos)
+        when :join_newline
+          highlight_combined_join_newline(ctx, language, content_nodes, source, base_pos)
+        end
+      end
+
+      # Combines non-contiguous host slices (e.g. HTML content between ERB tags)
+      # via Tree-sitter's Parser#included_ranges=, then clips emitted highlights
+      # back to those slices so excluded regions are never overwritten.
+      def highlight_combined_ranges(ctx, language, content_nodes, source, base_pos)
+        parser = get_injected_parser(language)
+        return unless parser
+
+        nodes = non_overlapping_nodes(content_nodes)
+        return if nodes.empty?
+
+        if supports_included_ranges?(parser, nodes)
+          ranges = build_included_ranges(nodes)
+          begin
+            parser.included_ranges = ranges
+            injected_tree = parser.parse_string(nil, source)
+          ensure
+            parser.included_ranges = []
+          end
+          return unless injected_tree
+
+          spans = nodes.map { |node| [node.start_byte, node.end_byte, node.start_byte] }
+          highlight_combined_tree(ctx, language, injected_tree, spans, base_pos)
+        else
+          nodes.each do |node|
+            slice = source.byteslice(node.start_byte, node.end_byte - node.start_byte)
+            next if slice.nil? || slice.empty?
+
+            injected_tree = parser.parse_string(nil, slice)
+            next unless injected_tree
+
+            spans = [[0, slice.bytesize, node.start_byte]]
+            highlight_combined_tree(ctx, language, injected_tree, spans, base_pos)
+          end
+        end
+      end
+
+      # Combines non-contiguous host slices (e.g. Ruby code across ERB tags)
+      # by joining them with "\n" and mapping offsets back via a segment table.
+      # Unlike included_ranges=, inserting "\n" terminates line comments
+      # (`<% # comment %>`) so they cannot swallow subsequent tags (`<% end %>`).
+      def highlight_combined_join_newline(ctx, language, content_nodes, source, base_pos)
+        parser = get_injected_parser(language)
+        return unless parser
+
+        nodes = non_overlapping_nodes(content_nodes)
+        return if nodes.empty?
+
+        joined = +""
+        segments = []
+        nodes.each do |node|
+          slice = source.byteslice(node.start_byte, node.end_byte - node.start_byte)
+          next if slice.nil? || slice.empty?
+
+          joined << "\n" unless segments.empty?
+          joined_start = joined.bytesize
+          joined << slice
+          segments << [joined_start, joined.bytesize, node.start_byte]
+        end
+        return if segments.empty?
+
+        injected_tree = parser.parse_string(nil, joined)
+        return unless injected_tree
+
+        highlight_combined_tree(ctx, language, injected_tree, segments, base_pos)
+      end
+
+      # Walks only leaf nodes for combined trees so container nodes that span
+      # across gaps/segments (e.g. HTML document/element/start_tag or Ruby
+      # if/elsif/else) neither bleed onto punctuation/whitespace nor suppress
+      # leaf tokens under Textbringer's flat highlight model.
+      def highlight_combined_tree(ctx, language, injected_tree, spans, base_pos)
+        node_map = TreeSitter::NodeMaps.for(language)
+        return unless node_map
+
+        enabled = enabled_faces
+        visit_leaf_nodes(injected_tree.root_node) do |node, start_byte, end_byte|
+          face_name = node_map[node.type.to_sym]
+          next unless face_name && enabled.include?(face_name)
+
+          face = Face[face_name]
+          next unless face
+
+          each_clipped_span(spans, start_byte, end_byte) do |orig_start, orig_end|
+            ctx.highlight(base_pos + orig_start, base_pos + orig_end, face)
+          end
+        end
+      end
+
+      def visit_leaf_nodes(node, &block)
+        if node.child_count == 0
+          block.call(node, node.start_byte, node.end_byte)
+        else
+          node.child_count.times do |i|
+            child = node.child(i)
+            visit_leaf_nodes(child, &block) if child
+          end
+        end
+      end
+
+      # Clips [start_byte, end_byte) against sorted, non-overlapping spans of
+      # [span_start, span_end, target_start] and yields mapped [orig_start, orig_end).
+      def each_clipped_span(spans, start_byte, end_byte)
+        idx = spans.bsearch_index { |span| span[1] > start_byte }
+        return unless idx
+
+        while idx < spans.size && spans[idx][0] < end_byte
+          span_start, span_end, target_start = spans[idx]
+          clipped_start = start_byte > span_start ? start_byte : span_start
+          clipped_end = end_byte < span_end ? end_byte : span_end
+          if clipped_start < clipped_end
+            yield target_start + (clipped_start - span_start),
+                  target_start + (clipped_end - span_start)
+          end
+          idx += 1
+        end
+      end
+
+      def non_overlapping_nodes(content_nodes)
+        sorted = content_nodes.select { |n| n.start_byte < n.end_byte }
+                              .sort_by { |n| [n.start_byte, n.end_byte] }
+        result = []
+        last_end = 0
+        sorted.each do |node|
+          next if node.start_byte < last_end
+
+          result << node
+          last_end = node.end_byte
+        end
+        result
+      end
+
+      def supports_included_ranges?(parser, nodes)
+        parser.respond_to?(:included_ranges=) &&
+          defined?(::TreeSitter::Range) &&
+          nodes.all? { |n| n.respond_to?(:start_point) && n.respond_to?(:end_point) }
+      end
+
+      def build_included_ranges(nodes)
+        nodes.map do |node|
+          range = ::TreeSitter::Range.new
+          range.start_byte = node.start_byte
+          range.end_byte = node.end_byte
+          range.start_point = node.start_point
+          range.end_point = node.end_point
+          range
         end
       end
 
@@ -340,8 +529,8 @@ module Textbringer
         return nil unless defined?(::TreeSitter)
 
         parser_path = TreeSitterConfig.parser_path(language)
-        normalized = TreeSitter::LanguageAliases.normalize(language)
-        ts_language = ::TreeSitter::Language.load(normalized, parser_path)
+        symbol_name = TreeSitter::LanguageAliases.symbol_name(language)
+        ts_language = ::TreeSitter::Language.load(symbol_name, parser_path)
 
         parser = ::TreeSitter::Parser.new
         parser.language = ts_language

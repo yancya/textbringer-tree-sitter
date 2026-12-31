@@ -26,6 +26,9 @@ class TestLanguageAliases < Minitest::Test
 
   def test_normalize_resolves_known_aliases
     assert_equal "csharp", LanguageAliases.normalize("cs")
+    assert_equal "embedded-template", LanguageAliases.normalize("embedded_template")
+    assert_equal "embedded-template", LanguageAliases.normalize("erb")
+    assert_equal "embedded-template", LanguageAliases.normalize("ERB")
     assert_equal "javascript", LanguageAliases.normalize("js")
     assert_equal "typescript", LanguageAliases.normalize("ts")
     assert_equal "python", LanguageAliases.normalize("py")
@@ -45,8 +48,20 @@ class TestLanguageAliases < Minitest::Test
 
   def test_to_sym_returns_symbol
     assert_equal :csharp, LanguageAliases.to_sym("c-sharp")
+    assert_equal :"embedded-template", LanguageAliases.to_sym(:erb)
+    assert_equal :"embedded-template", LanguageAliases.to_sym(:embedded_template)
     assert_equal :ruby, LanguageAliases.to_sym(:ruby)
     assert_equal :javascript, LanguageAliases.to_sym("js")
+  end
+
+  def test_symbol_name_converts_hyphens_to_underscores
+    assert_equal "embedded_template", LanguageAliases.symbol_name("embedded-template")
+    assert_equal "embedded_template", LanguageAliases.symbol_name(:embedded_template)
+    assert_equal "embedded_template", LanguageAliases.symbol_name(:erb)
+    assert_equal "c_sharp", LanguageAliases.symbol_name("c-sharp")
+    assert_equal "COBOL", LanguageAliases.symbol_name(:cobol)
+    assert_equal "ruby", LanguageAliases.symbol_name(:ruby)
+    assert_equal "foo_bar", LanguageAliases.symbol_name("foo-bar")
   end
 
   def test_normalize_is_idempotent

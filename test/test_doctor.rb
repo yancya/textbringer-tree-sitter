@@ -144,10 +144,10 @@ class TestDoctor < Minitest::Test
     end
   end
 
-  # The editor loads parsers by their normalized name, so doctor must too.
+  # The editor loads parsers by their C symbol name, so doctor must too.
   def test_loads_parsers_by_the_name_the_editor_uses
     names = with_loadable_parser("embedded-template") { CLI.doctor_report(check_upstream: false) }
-    assert_equal ["embedded-template"], names
+    assert_equal ["embedded_template"], names
   end
 
   def test_skips_network_check_when_disabled

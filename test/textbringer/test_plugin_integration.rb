@@ -31,6 +31,65 @@ class PluginIntegrationTest < Minitest::Test
     assert_equal :markdown, mode_language_map["MarkdownMode"]
   end
 
+  def test_plugin_defines_erb_mode_mapping_and_file_pattern
+    require "open3"
+    require "rbconfig"
+    require "json"
+
+    script = <<~RUBY
+      require "json"
+      require "textbringer"
+      require "textbringer_plugin"
+      pattern = LANGUAGE_FILE_PATTERNS[:"embedded-template"]
+      selected = Textbringer::Mode.list.find { |m| m.file_name_pattern =~ "index.html.erb" }
+      puts JSON.generate(
+        mapped: MODE_LANGUAGE_MAP["ERBMode"]&.to_s,
+        matches_erb: !!(pattern =~ "view.erb"),
+        matches_html_erb: !!(pattern =~ "index.html.erb"),
+        matches_rb: !!(pattern =~ "app.rb"),
+        erb_mode_defined: Textbringer.const_defined?(:ERBMode),
+        erb_mode_lang: (Textbringer::ERBMode.tree_sitter_language.to_s if Textbringer.const_defined?(:ERBMode) && Textbringer::ERBMode.respond_to?(:tree_sitter_language)),
+        selected_mode: selected&.name
+      )
+    RUBY
+
+    lib_dir = File.expand_path("../../lib", __dir__)
+    stdout, stderr, status = Open3.capture3({ "TERM" => "xterm" }, RbConfig.ruby, "-I#{lib_dir}", "-e", script)
+    assert status.success?, "Subprocess failed: #{stderr}"
+
+    # curses may write escape sequences to stdout before the JSON
+    data = JSON.parse(stdout[/\{"mapped".*\}/])
+    assert_equal "embedded-template", data["mapped"]
+    assert_equal true, data["matches_erb"]
+    assert_equal true, data["matches_html_erb"]
+    assert_equal false, data["matches_rb"]
+
+    if parser_available?(:"embedded-template")
+      assert_equal true, data["erb_mode_defined"]
+      assert_equal "embedded-template", data["erb_mode_lang"]
+      assert_equal "Textbringer::ERBMode", data["selected_mode"]
+    end
+  end
+
+  def test_erb_mode_gets_tree_sitter_enabled
+    skip "embedded-template parser not installed" unless parser_available?(:"embedded-template")
+
+    erb_mode = Class.new(Textbringer::Mode)
+    Textbringer.const_set(:TestERBMode, erb_mode)
+
+    assert Textbringer::TreeSitterConfig.parser_available?(:"embedded-template")
+    assert Textbringer::TreeSitterConfig.parser_available?(:embedded_template)
+    assert Textbringer::TreeSitterConfig.parser_available?(:erb)
+    assert Textbringer::TreeSitter::NodeMaps.for(:"embedded-template")
+
+    erb_mode.extend(Textbringer::TreeSitterAdapter::ClassMethods)
+    erb_mode.use_tree_sitter(:"embedded-template")
+
+    assert_equal :"embedded-template", erb_mode.tree_sitter_language
+  ensure
+    Textbringer.send(:remove_const, :TestERBMode) if Textbringer.const_defined?(:TestERBMode)
+  end
+
   def test_tree_sitter_enabled_on_existing_mode
     skip "Markdown parser not installed" unless parser_available?(:markdown)
 

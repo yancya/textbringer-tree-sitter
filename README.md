@@ -7,7 +7,7 @@ Tree-sitter based syntax highlighting plugin for Textbringer.
 - Accurate syntax parsing with Tree-sitter
 - Properly highlights Terraform/HCL `for`, `in`, and function calls (which Rouge fails to recognize)
 - Emacs-style feature-based level control
-- Highlights SQL, HTML, JSON, etc. embedded in Ruby heredocs
+- Highlights SQL, HTML, JSON, etc. embedded in Ruby heredocs, and Ruby and HTML in ERB
 - Customizable node mappings
 
 ## Installation
@@ -256,6 +256,9 @@ SQL
 This works for any tag that matches a language name (`SQL`, `HTML`, `JSON`, ...), as long as
 that language has a node map and its parser is installed (e.g. `textbringer-tree-sitter get sql`).
 Other tags, such as `EOS`, keep the plain string color. Restart Textbringer after installing a parser.
+
+ERB files (`.erb`) are highlighted as Ruby inside the tags and HTML outside them. Install the
+parsers with `textbringer-tree-sitter get embedded-template` and `textbringer-tree-sitter get html`.
 
 To turn it off:
 

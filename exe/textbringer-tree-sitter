@@ -720,7 +720,8 @@ module TextbringerTreeSitterCLI
       require "tree_sitter"
 
       begin
-        ts_lang = TreeSitter::Language.load(lang, parser_path)
+        symbol_name = Textbringer::TreeSitter::LanguageAliases.symbol_name(normalized)
+        ts_lang = TreeSitter::Language.load(symbol_name, parser_path)
       rescue => e
         puts "Error: Failed to load parser: #{e.message}"
         return false
@@ -894,7 +895,8 @@ module TextbringerTreeSitterCLI
       begin
         require "tree_sitter"
         # Same name as TreeSitterAdapter#get_parser, so the result matches what the editor sees
-        ts_lang = ::TreeSitter::Language.load(normalized, path)
+        symbol_name = Textbringer::TreeSitter::LanguageAliases.symbol_name(normalized)
+        ts_lang = ::TreeSitter::Language.load(symbol_name, path)
         version = ts_lang.version
         min = ::TreeSitter::MIN_COMPATIBLE_LANGUAGE_VERSION
         max = ::TreeSitter::LANGUAGE_VERSION
