@@ -5,9 +5,22 @@ on:
     # 毎週月曜 9:00 JST (日曜 24:00 UTC)
     - cron: '0 0 * * 1'
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Show the node-map diff without pushing or opening a PR/issue'
+        type: boolean
+        default: false
+      simulate_lang:
+        description: 'Skip the upstream fetch and pretend this language has new nodes (e.g. ruby)'
+        type: string
+        default: ''
+      simulate_nodes:
+        description: 'Space-separated node types for simulate_lang'
+        type: string
+        default: ''
 
 jobs:
-  check-upstream:
+  sync-node-maps:
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -21,14 +34,13 @@ jobs:
         uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.3'
-
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y jq
+          bundler-cache: true
 
       - name: Check upstream grammars for new node types
         id: check
+        env:
+          SIMULATE_LANG: ${{ inputs.simulate_lang }}
+          SIMULATE_NODES: ${{ inputs.simulate_nodes }}
         run: |
           mkdir -p tmp/grammars
 
@@ -56,18 +68,34 @@ jobs:
           REPORT=""
           HAS_NEW_NODES="false"
 
-          for lang in "${!GRAMMAR_REPOS[@]}"; do
+          if [[ -n "$SIMULATE_LANG" ]]; then
+            if [[ -z "${GRAMMAR_REPOS[$SIMULATE_LANG]:-}" ]]; then
+              echo "Unknown simulate_lang" >&2
+              exit 1
+            fi
+            LANGS=("$SIMULATE_LANG")
+          else
+            LANGS=("${!GRAMMAR_REPOS[@]}")
+          fi
+
+          for lang in "${LANGS[@]}"; do
             repo="${GRAMMAR_REPOS[$lang]}"
             echo "Checking $lang from $repo..."
 
-            # node-types.json を取得（src/ ディレクトリにある）
-            url="https://raw.githubusercontent.com/${repo}/master/src/node-types.json"
-            if ! curl -fsSL "$url" -o "tmp/grammars/${lang}-node-types.json" 2>/dev/null; then
-              # main ブランチを試す
-              url="https://raw.githubusercontent.com/${repo}/main/src/node-types.json"
+            if [[ -n "$SIMULATE_LANG" ]]; then
+              jq -Rn --arg nodes "$SIMULATE_NODES" \
+                '[$nodes | splits(" +") | select(length > 0) | {type: ., named: true}]' \
+                > "tmp/grammars/${lang}-node-types.json"
+            else
+              # node-types.json を取得（src/ ディレクトリにある）
+              url="https://raw.githubusercontent.com/${repo}/master/src/node-types.json"
               if ! curl -fsSL "$url" -o "tmp/grammars/${lang}-node-types.json" 2>/dev/null; then
-                echo "  Warning: Could not fetch node-types.json for $lang"
-                continue
+                # main ブランチを試す
+                url="https://raw.githubusercontent.com/${repo}/main/src/node-types.json"
+                if ! curl -fsSL "$url" -o "tmp/grammars/${lang}-node-types.json" 2>/dev/null; then
+                  echo "  Warning: Could not fetch node-types.json for $lang"
+                  continue
+                fi
               fi
             fi
 
@@ -95,6 +123,7 @@ jobs:
                 HAS_NEW_NODES="true"
                 count=$(echo "$new_nodes" | wc -l | tr -d ' ')
                 REPORT="${REPORT}\n### ${lang}\n\n${count} new node types found:\n\`\`\`\n${new_nodes}\n\`\`\`\n"
+                echo "$new_nodes" > "tmp/grammars/${lang}-new-nodes.txt"
               fi
             fi
           done
@@ -107,8 +136,19 @@ jobs:
             echo "report_file=tmp/report.md" >> $GITHUB_OUTPUT
           fi
 
-      - name: Create Issue for new node types
+      # GITHUB_TOKEN で作った PR では ci.yml が起動しないので、push 前にここでテストする
+      - name: Append node-map suggestions and open PR
         if: steps.check.outputs.has_new_nodes == 'true'
+        id: node-map-pr
+        continue-on-error: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+        run: bash scripts/open_node_map_pr.sh
+
+      - name: Fall back to Issue if node-map PR creation failed
+        if: steps.check.outputs.has_new_nodes == 'true' && steps.node-map-pr.outcome == 'failure' && !inputs.dry_run
         uses: actions/github-script@v7
         with:
           script: |
@@ -118,7 +158,7 @@ jobs:
             const title = `[Auto] New upstream node types detected (${new Date().toISOString().split('T')[0]})`;
             const body = `## Upstream Grammar Sync Report
 
-            The following new node types were detected in upstream tree-sitter grammars:
+            The following new node types were detected in upstream tree-sitter grammars, but the automated PR failed:
 
             ${report}
 
@@ -159,6 +199,17 @@ jobs:
               });
               console.log(`Created new issue #${newIssue.data.number}`);
             }
+
+  check-faveod-releases:
+    if: ${{ !inputs.dry_run && !inputs.simulate_lang }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+
+    steps:
+      - uses: actions/checkout@v4
 
       - name: Check Faveod/tree-sitter-parsers releases
         id: check-releases
