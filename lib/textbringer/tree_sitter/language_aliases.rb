@@ -24,6 +24,12 @@ module Textbringer
         aliases.map { |alias_name| [alias_name, canonical] }
       }.to_h.freeze
 
+      # Grammars whose C symbol differs from the canonical name
+      SYMBOL_NAMES = {
+        "csharp" => "c_sharp",
+        "cobol" => "COBOL"
+      }.freeze
+
       class << self
         # Normalize a language name to its canonical form
         #
@@ -72,7 +78,8 @@ module Textbringer
         # @param language [String, Symbol] Language name
         # @return [String] C symbol suffix (e.g., "embedded_template")
         def symbol_name(language)
-          normalize(language).tr("-", "_")
+          normalized = normalize(language)
+          SYMBOL_NAMES.fetch(normalized) { normalized.tr("-", "_") }
         end
       end
     end

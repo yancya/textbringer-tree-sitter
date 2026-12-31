@@ -58,7 +58,8 @@ class TestLanguageAliases < Minitest::Test
     assert_equal "embedded_template", LanguageAliases.symbol_name("embedded-template")
     assert_equal "embedded_template", LanguageAliases.symbol_name(:embedded_template)
     assert_equal "embedded_template", LanguageAliases.symbol_name(:erb)
-    assert_equal "csharp", LanguageAliases.symbol_name("c-sharp")
+    assert_equal "c_sharp", LanguageAliases.symbol_name("c-sharp")
+    assert_equal "COBOL", LanguageAliases.symbol_name(:cobol)
     assert_equal "ruby", LanguageAliases.symbol_name(:ruby)
     assert_equal "foo_bar", LanguageAliases.symbol_name("foo-bar")
   end

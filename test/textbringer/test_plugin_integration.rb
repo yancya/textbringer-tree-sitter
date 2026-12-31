@@ -54,10 +54,11 @@ class PluginIntegrationTest < Minitest::Test
     RUBY
 
     lib_dir = File.expand_path("../../lib", __dir__)
-    stdout, stderr, status = Open3.capture3(RbConfig.ruby, "-I#{lib_dir}", "-e", script)
+    stdout, stderr, status = Open3.capture3({ "TERM" => "xterm" }, RbConfig.ruby, "-I#{lib_dir}", "-e", script)
     assert status.success?, "Subprocess failed: #{stderr}"
 
-    data = JSON.parse(stdout)
+    # curses may write escape sequences to stdout before the JSON
+    data = JSON.parse(stdout[/\{"mapped".*\}/])
     assert_equal "embedded-template", data["mapped"]
     assert_equal true, data["matches_erb"]
     assert_equal true, data["matches_html_erb"]
