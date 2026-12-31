@@ -12,6 +12,7 @@ module Textbringer
       # Canonical language names mapped to their aliases
       ALIASES = {
         "csharp" => ["c-sharp", "c_sharp", "cs"],
+        "embedded-template" => ["embedded_template", "erb"],
         "javascript" => ["js"],
         "typescript" => ["ts"],
         "python" => ["py"],
@@ -60,6 +61,18 @@ module Textbringer
         #   to_sym(:ruby)      #=> :ruby
         def to_sym(language)
           normalize(language).to_sym
+        end
+
+        # Convert a language name to the C symbol name expected by
+        # TreeSitter::Language.load (tree_sitter_<symbol_name>).
+        # Tree-sitter shared libraries use hyphenated filenames (e.g.
+        # libtree-sitter-embedded-template.dylib) while C symbols use
+        # underscores (tree_sitter_embedded_template).
+        #
+        # @param language [String, Symbol] Language name
+        # @return [String] C symbol suffix (e.g., "embedded_template")
+        def symbol_name(language)
+          normalize(language).tr("-", "_")
         end
       end
     end

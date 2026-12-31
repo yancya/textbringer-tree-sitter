@@ -17,7 +17,8 @@ module NodeMapValidator
 
     return Set.new unless File.exist?(lib_path)
 
-    language = TreeSitter::Language.load(language_name.to_s, lib_path)
+    symbol_name = Textbringer::TreeSitter::LanguageAliases.symbol_name(language_name)
+    language = TreeSitter::Language.load(symbol_name, lib_path)
     count = language.symbol_count
 
     node_types = Set.new

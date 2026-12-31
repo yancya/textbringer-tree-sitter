@@ -144,10 +144,10 @@ module Textbringer
           return nil unless defined?(::TreeSitter)
 
           parser_path = TreeSitterConfig.parser_path(tree_sitter_language)
-          # Normalize language name for TreeSitter::Language.load
-          normalized = TreeSitter::LanguageAliases.normalize(tree_sitter_language)
+          # Normalize to C symbol name (hyphens -> underscores) for Language.load
+          symbol_name = TreeSitter::LanguageAliases.symbol_name(tree_sitter_language)
           language = ::TreeSitter::Language.load(
-            normalized,
+            symbol_name,
             parser_path
           )
 
@@ -318,8 +318,8 @@ module Textbringer
         return nil unless defined?(::TreeSitter)
 
         parser_path = TreeSitterConfig.parser_path(language)
-        normalized = TreeSitter::LanguageAliases.normalize(language)
-        ts_language = ::TreeSitter::Language.load(normalized, parser_path)
+        symbol_name = TreeSitter::LanguageAliases.symbol_name(language)
+        ts_language = ::TreeSitter::Language.load(symbol_name, parser_path)
 
         parser = ::TreeSitter::Parser.new
         parser.language = ts_language
