@@ -42,6 +42,50 @@ module Textbringer
       ENV["TEXTBRINGER_TREE_SITTER_DEBUG"] == "1"
     end
 
+    # Parsed trees of embedded code, shared by all modes and buffers so that
+    # redisplaying unchanged content does not reparse it. Least recently used
+    # entries are evicted by count and by total source size.
+    # Keys are [language, text, ranges]; holding the text itself (not just its
+    # hash) lets Hash compare contents on a hash collision.
+    module InjectedTreeCache
+      MAX_ENTRIES = 64
+      MAX_BYTES = 4 * 1024 * 1024
+
+      @trees = {}
+
+      class << self
+        # Returns the cached tree, or caches the one returned by the block.
+        # A nil result is not cached, so a failed parse is retried.
+        def fetch(language, text, ranges = nil)
+          key = [language, text.dup.freeze, ranges].freeze
+          tree = @trees.delete(key) || yield
+          return unless tree
+
+          @trees[key] = tree
+          evict
+          tree
+        end
+
+        def size
+          @trees.size
+        end
+
+        def clear
+          @trees.clear
+        end
+
+        private
+
+        def evict
+          bytes = @trees.each_key.sum { |_, text, _| text.bytesize }
+          while @trees.size > MAX_ENTRIES || (bytes > MAX_BYTES && @trees.size > 1)
+            (_, text, _), = @trees.shift
+            bytes -= text.bytesize
+          end
+        end
+      end
+    end
+
     module InstanceMethods
       def highlight(ctx)
         return super(ctx) unless self.class.tree_sitter_enabled?
@@ -271,7 +315,7 @@ module Textbringer
         text, gaps = injected_text(content_nodes, source)
         return unless text
 
-        injected_tree = parser.parse_string(nil, text)
+        injected_tree = parse_injected(parser, language, text)
         return unless injected_tree
 
         # text has the same byte length as the host span it was built from,
@@ -292,6 +336,14 @@ module Textbringer
             face
           )
         end
+      end
+
+      def parse_injected(parser, language, text)
+        InjectedTreeCache.fetch(injected_cache_language(language), text) { parser.parse_string(nil, text) }
+      end
+
+      def injected_cache_language(language)
+        TreeSitter::LanguageAliases.to_sym(language)
       end
 
       # Self-injection when content == node_type (e.g. ERB's :content leaf);
@@ -336,10 +388,10 @@ module Textbringer
         return if nodes.empty?
 
         if supports_included_ranges?(parser, nodes)
-          ranges = build_included_ranges(nodes)
-          begin
-            parser.included_ranges = ranges
-            injected_tree = parser.parse_string(nil, source)
+          offsets = nodes.map { |node| [node.start_byte, node.end_byte] }
+          injected_tree = InjectedTreeCache.fetch(injected_cache_language(language), source, offsets) do
+            parser.included_ranges = build_included_ranges(nodes)
+            parser.parse_string(nil, source)
           ensure
             parser.included_ranges = []
           end
@@ -352,7 +404,7 @@ module Textbringer
             slice = source.byteslice(node.start_byte, node.end_byte - node.start_byte)
             next if slice.nil? || slice.empty?
 
-            injected_tree = parser.parse_string(nil, slice)
+            injected_tree = parse_injected(parser, language, slice)
             next unless injected_tree
 
             spans = [[0, slice.bytesize, node.start_byte]]
@@ -385,7 +437,7 @@ module Textbringer
         end
         return if segments.empty?
 
-        injected_tree = parser.parse_string(nil, joined)
+        injected_tree = parse_injected(parser, language, joined)
         return unless injected_tree
 
         highlight_combined_tree(ctx, language, injected_tree, segments, base_pos)
