@@ -17,7 +17,8 @@ module NodeMapValidator
 
     return Set.new unless File.exist?(lib_path)
 
-    language = TreeSitter::Language.load(language_name.to_s, lib_path)
+    symbol_name = Textbringer::TreeSitter::LanguageAliases.symbol_name(language_name)
+    language = TreeSitter::Language.load(symbol_name, lib_path)
     count = language.symbol_count
 
     node_types = Set.new
@@ -149,6 +150,34 @@ class NodeMapValidatorTest < Minitest::Test
     end
 
     assert result[:valid]
+  end
+
+  def test_embedded_template_node_map_validity
+    skip "Parser not available on this platform" unless Textbringer::TreeSitterConfig.parser_available?("embedded-template")
+
+    node_map = Textbringer::TreeSitter::NodeMaps::EMBEDDED_TEMPLATE
+    result = NodeMapValidator.validate(:"embedded-template", node_map, parser_path("embedded-template"))
+
+    skip "Parser not found" if result[:skipped]
+
+    unless result[:valid]
+      message = "Invalid node types found in EMBEDDED_TEMPLATE NodeMap:\n"
+      result[:invalid].sort.each { |type| message += "  - #{type}\n" }
+      flunk(message)
+    end
+
+    assert result[:valid]
+  end
+
+  def test_embedded_template_essential_nodes_exist
+    skip "Parser not available" unless Textbringer::TreeSitterConfig.parser_available?("embedded-template")
+
+    available = NodeMapValidator.available_node_types(:"embedded-template", parser_path("embedded-template"))
+    skip "Parser not found" if available.empty?
+
+    %w[template content directive output_directive code comment <% <%= %> <%# <%|= <%|== <%graphql].each do |node|
+      assert available.include?(node), "Essential node '#{node}' should exist in embedded-template grammar"
+    end
   end
 
   # Verify that essential node types for each language exist in the grammar
