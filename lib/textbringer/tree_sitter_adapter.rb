@@ -273,7 +273,13 @@ module Textbringer
         @injected_parsers ||= {}
         return @injected_parsers[language] if @injected_parsers.key?(language)
 
-        @injected_parsers[language] = load_injected_parser(language)
+        parser = load_injected_parser(language)
+        if !parser && TreeSitterAdapter.debug?
+          File.open("/tmp/tree_sitter_debug.log", "a") do |f|
+            f.puts "  injected parser unavailable: #{language.to_s.dump}"
+          end
+        end
+        @injected_parsers[language] = parser
       end
 
       def load_injected_parser(language)

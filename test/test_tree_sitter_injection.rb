@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "stringio"
 require "textbringer/tree_sitter_adapter"
 require "textbringer/tree_sitter/injection_maps"
 
@@ -162,6 +163,32 @@ class TestTreeSitterInjection < Minitest::Test
     assert_empty ctx.highlight_on
   end
 
+  def test_missing_parser_logs_once_per_mode_only_in_debug_mode
+    Textbringer::TreeSitter::InjectionMaps.register(:ruby, sql_injection_map)
+    root = host_root(content_node(0, "select"))
+    log = StringIO.new
+    capture = lambda do |path, mode, &block|
+      assert_equal "/tmp/tree_sitter_debug.log", path
+      assert_equal "a", mode
+      block.call(log)
+    end
+
+    Textbringer::TreeSitterConfig.stub(:parser_available?, false) do
+      File.stub(:open, capture) do
+        [false, true].each do |debug|
+          mode = @test_mode_class.new
+          ctx = ctx_for("select")
+          Textbringer::TreeSitterAdapter.stub(:debug?, debug) do
+            2.times { mode.send(:highlight_injections, ctx, root, "select", 0) }
+          end
+          assert_empty ctx.highlight_on
+          assert_equal debug ? 1 : 0, log.string.lines.size
+        end
+      end
+    end
+    assert_includes log.string, 'injected parser unavailable: "sql"'
+  end
+
   def test_skips_silently_when_content_node_missing
     Textbringer::TreeSitter::InjectionMaps.register(:ruby, sql_injection_map)
     # heredoc_body with no matching :heredoc_content child
@@ -206,7 +233,7 @@ class TestTreeSitterInjection < Minitest::Test
     inner_text = "select_kw"
     content = content_node(5, inner_text)
     root = host_root(content)
-    inner_root = FakeNode.new(:select_kw, 0, inner_text.bytesize)
+    inner_root = FakeNode.new(:select_kw, 0, inner_text.bytesize, [FakeNode.new(:inner, 0, 1)])
     fake_tree = FakeTree.new(inner_root)
 
     calls = []
@@ -222,27 +249,39 @@ class TestTreeSitterInjection < Minitest::Test
     assert_equal [:sql], calls
   end
 
-  def test_byte_offsets_correct_with_multibyte_prefix
+  def test_highlight_preserves_host_and_uses_byte_offsets_before_and_inside_content
     Textbringer::TreeSitter::InjectionMaps.register(:ruby, sql_injection_map)
     Textbringer::TreeSitter::NodeMaps.register(:sql, { select_kw: :keyword })
+    prefix = "あ = <<~SQL\n"
+    inner = "/* 表 */ SELECT 1"
+    source = prefix + inner + "\nSQL\n"
+    @buffer.content = source
+    @buffer.define_singleton_method(:point_min) { 100 }
+    root = host_root(content_node(prefix.bytesize, inner))
+    @mode.define_singleton_method(:get_parser) { FakeParser.new(FakeTree.new(root)) }
 
-    # "あ" is 3 bytes in UTF-8; the injected content starts right after it.
-    prefix = "query = # あ\n<<~SQL\n"
-    inner_text = "select_kw"
-    offset = prefix.bytesize
-    content = content_node(offset, inner_text)
-    root = host_root(content)
+    parsed = []
+    parser = Object.new
+    parser.define_singleton_method(:parse_string) do |_old_tree, text|
+      parsed << text
+      FakeTree.new(FakeNode.new(:select_kw, "/* 表 */ ".bytesize, "/* 表 */ SELECT".bytesize))
+    end
+    @mode.define_singleton_method(:get_injected_parser) { |_language| parser }
 
-    inner_root = FakeNode.new(:select_kw, 0, inner_text.bytesize)
-    fake_tree = FakeTree.new(inner_root)
-    @mode.define_singleton_method(:get_injected_parser) { |_lang| FakeParser.new(fake_tree) }
-
-    source = prefix + inner_text + "\nSQL\n"
+    start = @buffer.point_min + prefix.bytesize
+    keyword = start + "/* 表 */ ".bytesize
     ctx = ctx_for(source)
-    @mode.send(:highlight_injections, ctx, root, source, 0)
+    @mode.highlight(ctx)
+    assert_equal [inner], parsed
+    assert_equal Textbringer::Face[:string], ctx.highlight_on[start]
+    assert_equal Textbringer::Face[:keyword], ctx.highlight_on[keyword]
+    assert ctx.highlight_off[keyword + "SELECT".bytesize]
 
-    assert_equal Textbringer::Face[:keyword], ctx.highlight_on[offset]
-    assert_equal true, ctx.highlight_off[offset + inner_text.bytesize]
+    Textbringer::CONFIG[:tree_sitter_injection] = false
+    ctx = ctx_for(source)
+    @mode.highlight(ctx)
+    assert_equal [inner], parsed
+    assert_equal({ start => Textbringer::Face[:string] }, ctx.highlight_on)
   end
 
   def test_nested_same_type_host_nodes_both_inject_last_write_wins
