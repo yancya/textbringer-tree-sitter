@@ -22,9 +22,8 @@ class ERBInjectionIntegrationTest < Minitest::Test
       skip "#{language} parser not installed" unless Textbringer::TreeSitterConfig.parser_available?(language)
     end
 
-    # On current main (before #88 / PR #95), :property is at level 4.
-    # Enable level 4 here so HTML tag_name / attribute_name are verified;
-    # default level 3 behavior is checked separately below.
+    # Level 4 also paints operators and punctuation; the default level is
+    # checked separately below.
     Textbringer::CONFIG[:tree_sitter_highlight_level] = 4
 
     @mode = build_mode(:"embedded-template")
@@ -161,7 +160,7 @@ class ERBInjectionIntegrationTest < Minitest::Test
     end
   end
 
-  def test_default_level_3_highlights_erb_ruby_and_html_text_without_property
+  def test_default_level_3_highlights_erb_ruby_html_text_and_tag_names
     Textbringer::CONFIG.delete(:tree_sitter_highlight_level)
     source = "<%# note %>\n<% if @x %><p>hello</p><% end %>\n"
 
@@ -170,6 +169,8 @@ class ERBInjectionIntegrationTest < Minitest::Test
     assert_token_face(source, faces, " note ", :comment)
     assert_token_face(source, faces, "if", :keyword)
     assert_token_face(source, faces, "hello", :string)
+    assert_token_face(source, faces, "p", :property, offset: source.byteindex("<p>") + 1)
+    assert_token_face(source, faces, "p", :property, offset: source.byteindex("</p>") + 2)
     assert_token_face(source, faces, "end", :keyword)
   end
 

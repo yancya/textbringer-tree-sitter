@@ -1,0 +1,230 @@
+# #77 Language injection: 全体の整合と残ギャップ
+
+- 対象: [#77](https://github.com/yancya/textbringer-tree-sitter/issues/77) と、その子 issue #78〜#82
+- 確認日: 2026-12-31
+- 比較した版: `main`（`f41148b`、`version.rb` は 3.2.0）、タグ `v3.1.0`、[PR #110](https://github.com/yancya/textbringer-tree-sitter/pull/110)（`61d67de`）
+- 性質: 照合の記録。挙動を変える変更は含まない。issue の起票、タグ、リリースはしていない。
+
+検証に使ったスクリプトと入力は [77-verify/](77-verify/) にある。
+
+## 結論
+
+S1〜S4 は実装もマージも済んでいて、#77 の設計と食い違う点は無い。
+残るのは S5（#82）だけで、中身は「#110 のマージ」と「v3.2.0 のタグ」の 2 つである。
+
+リリースを止める不具合は見つからなかった。
+ただし見た目の不具合が 2 つ残っていて、どちらも issue になっていない（後述の B1 と B2）。
+#110 は書かれたあとに `main` が進んだので、記述が 5 か所古い（後述の A）。
+
+設計メモの PR（#97〜#100）を書いた時点では S1〜S4 は未マージだったが、同じ日のうちに全部入った。
+
+| 段 | issue | 取り込んだ PR | 状態 |
+| --- | --- | --- | --- |
+| S1 エンジン | #78 | #98（#86 の載せ直し） | closed。3.1.0 で公開済み |
+| S2 heredoc | #79 | #98（#87 の載せ直し） | closed。3.1.0 で公開済み |
+| S3 ERB | #80 | #104（#89 の置き換え） | closed。`main` にあり未リリース |
+| S4 キャッシュ | #81 | #107（#91 の置き換え） | closed。`main` にあり未リリース |
+| S5 文書とリリース | #82 | #110（draft） | open。`version.rb` は #109 で 3.2.0 に上げてある。タグ `v3.2.0` は無い |
+
+旧 PR の #86、#87、#89、#91 と、S1 の補完だった #97 は、どれもマージせず close されている。
+#97 の中身（パーサー欠落時のデバッグログ、バイト境界の回帰テスト）は `main` に入っている。
+`test_missing_parser_logs_once_per_mode_only_in_debug_mode` と `test_highlight_preserves_host_and_uses_byte_offsets_before_and_inside_content` がそれである。
+
+## #77 の設計と `main` の照合
+
+| #77 の項目 | `main` | 補足 |
+| --- | --- | --- |
+| `InjectionMaps` レジストリ | 一致 | 同梱と利用者登録の 2 層。利用者の規則は同じ `node_type` の同梱規則を置き換える |
+| エントリの形（`node_type` / `content` / `language`） | 拡張 | `combine`（`:ranges` / `:join_newline`）が増えた。ERB のために追加 |
+| heredoc の言語は `heredoc_end` から決める | 一致 | 識別子の形をした tag だけを受ける |
+| パーサーが無ければ黙って飛ばす | 一致 | デバッグ時だけ、モードと言語ごとに 1 回ログを出す |
+| 内容ノードを切り出して解析する | 拡張 | 式展開は同じ長さの `x` で埋めて 1 本にする。ERB は全体を 1 本にまとめて解析する |
+| `visit_node` と NodeMap を再利用する | 一部相違 | heredoc の経路は `visit_node`、ERB の経路は葉だけを歩く。B2 の原因 |
+| 深さ 1 | 一致 | |
+| `CONFIG[:tree_sitter_injection]`（既定 `true`） | 一致 | |
+| ERB は `content` → html、`code` → ruby | 一致 | `graphql_directive` は対象外にしてある |
+
+対象外としていた 3 点（HTML の `<script>` / `<style>`、再帰、`injections.scm`）は、どれも手を付けていない。
+
+## 受け入れ条件の照合
+
+### #77（マイルストーン）
+
+| 条件 | 状態 | 根拠 |
+| --- | --- | --- |
+| 子 issue が 5 つとも closed | 未達 | #82 が open |
+| `<<~SQL` と `.html.erb` が `txtb` で色付く | 達成 | 今回、本物の `txtb` を pty で起動して確認した。これまでの PR はどれも未確認としていた |
+| `CONFIG[:tree_sitter_injection] = false` で挙動が変わらない | 達成 | `txtb` で heredoc 全体が文字列の色に戻ることを確認した |
+| v2.1.0 を RubyGems に出す | 読み替えが要る | 2.1.0 はもう出せない。3.2.0 になる（#110 の判断 1） |
+
+### 子 issue で、条件の文面どおりではない点
+
+- **#81「再解析ゼロをカウンターかフックで検査する」。**
+  カウンターは実装していない。
+  テストは偽パーサーの呼び出し回数を数えていて、検査の中身は同じである。
+- **#81「変更が無ければ再解析しない」。**
+  保証は、異なる内容が 64 件まで、かつ合計 4 MiB までの範囲に限る。
+  #100 がこの前提を明記していて、実測でも 300 件では毎回 300 件を解析し直した。
+- **#80「既定の設定で HTML のタグ名に色が付く」。**
+  実装は満たしているが、縛るテストが無かった。
+  既定レベルのテストは #95 より前の前提のまま、タグ名を見ていなかった。
+  この PR でタグ名の検査を足した。
+
+## 設計メモの推奨は採られたか
+
+| PR | 推奨 | 結果 |
+| --- | --- | --- |
+| #97 | 欠落ログはモードと言語ごとに初回だけ | 採用 |
+| #98 | S1 と S2 はこの PR で入れる | 採用 |
+| #98 | 式展開は `x` で埋める | 採用。HTML と JSON での確認は未実施のままだった（B2 で実測した） |
+| #98 | 利用者の規則が同梱の規則を置き換える | 採用 |
+| #98 | 閉じ tag の色抜けは許容し、別 issue にする | 許容はした。**issue は未起票**（B1） |
+| #99 | HTML は `included_ranges=`、Ruby は改行連結 | 採用 |
+| #99 | #95 を先に入れる | 採用 |
+| #99 | `comment_directive` を外し、別名と C シンボル名をそろえる | 採用 |
+| #99 | 非 HTML の ERB と `.rhtml` は別 issue にする | 対象外にはした。**issue は未起票**（D） |
+| #100 | プロセス全体で 64 件を共有する | 採用。4 MiB の上限も足してあり、メモが挙げた「総量に上限が無い」は解消した |
+| #100 | CI の合否は解析回数で見る。時間は参考値 | 採用 |
+
+設計メモ 3 本（`79-ruby-heredoc-injection.md`、`80-erb-injection-design.md`、`docs/injection-s4.md`）は、マージ前の状態を前提に書かれている。
+本文中の「未実装」「open」は当時の話で、今の状態はこの文書の表が正しい。
+
+## 残ギャップ
+
+### A. #110 の古い記述
+
+#110 は `c6b80ae` を基準に書かれている。
+そのあと #107、#108、#109、#111 が入った。
+`main` との競合は無く、#110 が足したテスト 7 件は今の `main` でも通る。
+直すのは次の 5 か所で、どれも #110 のブランチ側で直すのがよい。
+
+| 場所 | 今の記述 | 直し方 |
+| --- | --- | --- |
+| PR 本文の判断 1 | 次のバージョンを決める | #109 が `version.rb` を 3.2.0 に上げたので決着済み。残るのは #82 と #77 の `v2.1.0` の書き換えだけ |
+| PR 本文の判断 2 | #107 を待つか | #107 はマージ済み、#91 は close 済み。項目ごと消せる |
+| `82-…checklist.md` の整合表 | `version.rb` は 3.1.0、S4 は未マージ | 3.2.0、マージ済み |
+| 同チェックリストの 1 と 3 | #107 のマージ、#91 の close、bump の PR | 済みにする |
+| リリースノートの下書き | Fixes が 1 項目 | #111 の修正を足す。`get embedded-template` のあと、生成された NodeMap が同梱のものを上書きしていた |
+
+ガイド（`docs/language-injection.md`）の Limits には、B1 と D の非 HTML の ERB を 1 行ずつ足すとよい。
+どちらも利用者が最初に気づく見た目である。
+
+`compatibility-check.yml` の停止と `changelog_uri` は #110 が判断点に挙げていて、今も同じ状態である。
+
+### B. 見た目の不具合（実測）
+
+**B1. heredoc の閉じ tag が無色になる。**
+
+```ruby
+q = <<~SQL
+  SELECT name FROM users WHERE id = 1
+SQL        # ← 無色。開き側の <<~SQL は文字列の色
+```
+
+本物の `txtb` でも再現した。
+注入したトークンの終わりで色が切れ、ホスト側は「親の文字列がまだ塗っている」とみなして閉じ tag を塗り直さない。
+heredoc が式展開で終わる場合（`... FROM #{t}`）は、ホスト側が展開を塗ったあとなので閉じ tag に色が付く。
+つまり同じファイルの中で、閉じ tag に色が付く heredoc と付かない heredoc が混ざる。
+#98 が既知の制限として受け入れたものだが、追う issue が無い。
+
+**B2. heredoc の中の HTML と JSON は、ERB より粗い。**
+
+| 入力 | 実際の色 |
+| --- | --- |
+| heredoc の `<p class="x">` | `<p class=` がまとめてプロパティの色。記号に色がにじむ |
+| ERB の `<p class="x">` | `p` と `class` だけがプロパティの色 |
+| heredoc の `<p class="#{c}">` | `p` と `class` が無色。式展開に触れたノードを丸ごと落とすため |
+| heredoc の `{"a": true}` | `{` がプロパティの色。`true` と `null` は無色（NodeMap がレベル 4 の `builtin` に置いている） |
+
+heredoc の経路は入れ物のノードも塗り、ERB の経路は葉だけを塗る。
+#104 が ERB で葉だけに切り替えた理由が、heredoc 側にもそのまま当てはまる。
+SQL は入れ物をほとんど NodeMap に持たないので目立たない。
+
+**B3. キャッシュの効きは小さい。**
+
+| 入力 | キャッシュ空 | キャッシュあり | 注入を無効 |
+| --- | --- | --- | --- |
+| 異なる heredoc 50 件（2.6 KB） | 2.71 ms | 2.61 ms | 0.65 ms |
+| 異なる heredoc 300 件（16.7 KB） | 16.88 ms | 17.19 ms | 4.45 ms |
+| ERB 300 行（15.9 KB） | 23.16 ms | 20.89 ms | 9.13 ms |
+
+15 回の中央値、macOS arm64。
+解析を省いても差は 1 割に届かず、時間の大半は木を歩いて塗るところにある。
+#107 も同じことを書いている。
+不具合ではないが、#77 の「安くする」という狙いに対しては、歩く範囲を画面に見えている部分に絞るほうが効く。
+
+### C. 検証の土台
+
+- **CI は実パーサーを入れない。**
+  `ci.yml` は `bundle exec rake test` だけを実行するので、heredoc と ERB の結合テストは CI では全部 skip になる。
+  注入の回帰のうち CI が拾えるのは、偽パーサーで書いた部分だけである。
+  手順は `CI_PARSER_SETUP.md` にあるが、`ci.yml` には入っていない。
+- **`txtb` の確認が手作業になっている。**
+  今回は [75-verify/pty_txtb.rb](75-verify/pty_txtb.rb) を使い回して確認できた。
+  リリース前のスモーク（#110 のチェックリスト 6）にそのまま使える。
+- **`samples/` に ERB と heredoc の例が無い。**
+  目視に使う入力は [77-verify/](77-verify/) に置いた。
+
+### D. 対象外にしたまま issue が無いもの
+
+- 非 HTML の ERB。`database.yml.erb` はタグの外が全部 HTML の地の文として文字列の色になる（実測）。
+- `.rhtml`。
+- HTML の `<script>` と `<style>`、再帰、`injections.scm`。#77 が将来の課題としているもの。
+- パーサーを入れたあと、エディタを再起動するまで色が付かない。ガイドには書いてある。
+- 言語名と一致しない tag（`SQL_QUERY`、`EOSQL`）。ガイドに独自規則のレシピがある。
+
+## 起票案
+
+起票はしていない。
+3 件にまとめるのがよい。
+
+1. **heredoc の注入を葉だけの走査にそろえ、閉じ tag の色を保つ**（B1 と B2）。
+   同じ箇所の修正で両方直る見込みがある。3.2.x で出せる大きさである。
+2. **CI に ruby / sql / html / json / embedded-template のパーサーを入れる**（C）。
+   1 の修正を CI で守るために先にやる価値がある。
+3. **非 HTML の ERB を拡張子から解決する**（D）。
+   `resolve_injection_language` にバッファを渡す変更が要るので、単独の issue にする。
+
+B3 と、D の残りは #72 のロードマップに 1 行ずつ足せば足りる。
+
+## 検証したこと
+
+- `bundle exec rake test`（`main` + この PR、macOS arm64、Ruby 4.0.10、実パーサーあり）: 253 runs, 1549 assertions, 0 failures, 0 skips。
+- 本物の `txtb`（Textbringer 28）を pty で起動し、端末に出た色を読んだ。
+  checkout から gem を作り、作業用のディレクトリだけに入れて使った。
+  - `heredoc.rb`: SQL のキーワードと識別子に色が付き、`#{id}` は Ruby の色のまま。未知の tag `EOS` は全体が文字列の色。
+  - `index.html.erb`: モード行が `(ERB)`。タグ名、属性名、`if` / `else` / `end`、区切り、`<%# %>` のコメントがそれぞれの色。
+  - `plain.rb`: B1 と B2 の見え方。
+  - `CONFIG[:tree_sitter_injection] = false`: heredoc は文字列の色、ERB は区切りだけ。
+- `sim.rb` で、`Window#redisplay` と同じ順に on / off を再生した結果と、ハイライト 1 回の時間を取った。
+- #110 のテスト 7 件を今の `main` で実行し、全部通ることを確認した。`git merge-tree` で競合が無いことも確認した。
+- `v3.1.0..main` の差分から、未リリースの変更を洗い出した（S3、S4、C シンボル名の修正、#111 の修正。#108 は NodeMap 更新の自動化が中心で、リリースノートに書く利用者向けの変化は無い）。
+
+確認していないこと:
+
+- Linux と x64 での実パーサーの動作。
+- 公開後の gem をクリーンな環境に入れた場合の動作（#110 のチェックリスト 6）。
+- 起票案 1 の修正が実際に 1 か所で済むか。見込みであり、試していない。
+
+## 再現の手順
+
+`$S` は作業用の空ディレクトリ、`$D` は既定の gem ディレクトリ（`gem env gemdir`）である。
+
+```sh
+# face の単位と時間（端末なし）
+bundle exec ruby -Ilib:test docs/investigations/77-verify/sim.rb
+
+# 本物の txtb
+gem build textbringer-tree-sitter.gemspec -o $S/tts.gem
+mkdir -p $S/home/.textbringer/parsers/darwin-arm64
+cp ~/.textbringer/parsers/darwin-arm64/libtree-sitter-{ruby,sql,html,json,embedded-template}.dylib \
+   $S/home/.textbringer/parsers/darwin-arm64/
+HOME=$S/home TEXTBRINGER_TREE_SITTER_NO_DOWNLOAD=1 \
+  gem install --install-dir $S/gems --ignore-dependencies --no-document $S/tts.gem
+for f in heredoc.rb plain.rb index.html.erb; do
+  ruby docs/investigations/75-verify/pty_txtb.rb $S/home $S/gems:$D docs/investigations/77-verify/$f
+done
+```
+
+`pty_txtb.rb` の出力は、端末に出た色番号と文字列の組である。
+既定のテーマでは 203 がキーワード、75 が変数とプロパティ、153 が文字列、231 が無色にあたる。

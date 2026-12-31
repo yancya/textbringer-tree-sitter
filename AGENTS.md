@@ -175,3 +175,12 @@ cp libtree-sitter-hcl.dylib ~/.textbringer/parsers/darwin-arm64/
 - そのため `visit_node` の「親と同じ face の子は yield しない」重複抑止は、親の範囲がまだ生きている間しか成り立たない。別 face の兄弟が塗られた後のリーフは自前で塗る必要がある（#88。HTML の `tag_name` / `attribute_name` が 267/267 個塗られていなかった）。
 - NodeMap の `:property` には `document` / `program` / `element` のようなコンテナノードが大量に入っている。コンテナは「開始位置から最初の別 face の子が終わるまで」しか塗られないので、未マップの括弧などに色がにじむ（サンプル実測でインクの 0.1〜2.8%）。face をレベルに足すときは実バッファでの見た目を確認すること。
 - 見た目の検証は、テストの `painted_faces` ヘルパー（on/off を `redisplay` と同じ順で再生してバイトごとの face を返す）を使うと `node_type_to_face` だけのテストでは見えない不具合を拾える。
+
+## Language injection の注意点（セッション知見）
+
+- 実装は `lib/textbringer/tree_sitter/injection_maps.rb`（レジストリ）、`injection_maps/{ruby,embedded_template}.rb`（同梱の規則）、`tree_sitter_adapter.rb` の `highlight_injections` 以下。`CONFIG[:tree_sitter_injection] = false` で全体を止められる。
+- 経路が 2 つある。heredoc は `highlight_single_injection`（`visit_node` で入れ物のノードも塗る）、ERB は `combine` 付きの経路（葉だけを塗る）。同じ HTML でも塗られ方が違うので、片方を直したらもう片方も実バッファで確かめること。
+- 注入したトークンの後ろはホスト側の色に戻らない（フラットモデル）。heredoc の閉じ tag が無色になるのはこのため。
+- 実パーサーを使う結合テストは CI では skip される（`ci.yml` がパーサーを入れない）。注入まわりを触ったら、パーサーのある手元で `bundle exec rake test` が skip 0 で通ることを確かめる。
+- 端末での見た目は、本物の `txtb` を pty で起動する `docs/investigations/75-verify/pty_txtb.rb` で確かめられる。手順と入力は `docs/investigations/77-injection-milestone-review.md` の「再現の手順」にある。
+- マイルストーン全体の照合と残ギャップは同じ文書にまとめてある。
