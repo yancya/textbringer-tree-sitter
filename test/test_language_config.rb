@@ -326,6 +326,29 @@ class TestLanguageConfig < Minitest::Test
     assert_equal "existing: content", File.read(config_file)
   end
 
+  def test_cxx_scanner_grammars_compile_parser_c_as_c_on_linux
+    %i[hcl sql].each do |lang|
+      cmd = TextbringerTreeSitterCLI::BUILD_PARSERS[lang][:build_cmd].call("/src", "/out.so")
+      linux = RbConfig::CONFIG["host_os"].include?("linux")
+      assert_equal linux ? "cc" : "c++", cmd.first
+      assert_equal linux, cmd.include?("-lstdc++")
+      assert_includes cmd, "/src/src/scanner.cc"
+    end
+  end
+
+  # A generated map would be merged over the bundled one and change its colors
+  def test_get_does_not_generate_a_node_map_for_bundled_languages
+    cli = TextbringerTreeSitterCLI
+    %w[embedded-template erb ruby].each do |lang|
+      cli.stub(:get_parser, true) do
+        cli.stub(:generate_node_map, ->(*) { flunk "generated a node map for #{lang}" }) do
+          out, = capture_io { assert_raises(SystemExit) { cli.run(["get", lang]) } }
+          assert_match(/Using default node_map/, out)
+        end
+      end
+    end
+  end
+
   private
 
   def with_download(download)
@@ -334,16 +357,6 @@ class TestLanguageConfig < Minitest::Test
       yield
     ensure
       ENV["TEXTBRINGER_TREE_SITTER_NO_DOWNLOAD"] = previous
-    end
-  end
-
-  def test_cxx_scanner_grammars_compile_parser_c_as_c_on_linux
-    %i[hcl sql].each do |lang|
-      cmd = TextbringerTreeSitterCLI::BUILD_PARSERS[lang][:build_cmd].call("/src", "/out.so")
-      linux = RbConfig::CONFIG["host_os"].include?("linux")
-      assert_equal linux ? "cc" : "c++", cmd.first
-      assert_equal linux, cmd.include?("-lstdc++")
-      assert_includes cmd, "/src/src/scanner.cc"
     end
   end
 end
