@@ -10,6 +10,7 @@ class TestLanguageConfig < Minitest::Test
   include TextbringerTreeSitterCLI
 
   def setup
+    Textbringer::TreeSitter::NodeMaps.clear_custom_maps
     @temp_home = Dir.mktmpdir
     @original_home = ENV["HOME"]
     ENV["HOME"] = @temp_home
