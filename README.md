@@ -7,11 +7,12 @@ Tree-sitter based syntax highlighting plugin for Textbringer.
 - Accurate syntax parsing with Tree-sitter
 - Properly highlights Terraform/HCL `for`, `in`, and function calls (which Rouge fails to recognize)
 - Emacs-style feature-based level control
+- Highlights SQL, HTML, JSON, etc. embedded in Ruby heredocs
 - Customizable node mappings
 
 ## Installation
 
-Version 3.0 requires Ruby 3.3 or later and Textbringer 25 or later.
+Version 3.x requires Ruby 3.3 or later and Textbringer 25 or later.
 
 ```ruby
 gem 'textbringer-tree-sitter'
@@ -68,6 +69,9 @@ textbringer-tree-sitter get-all
 Parsers are stored in `~/.textbringer/parsers/{platform}/`.
 
 ```bash
+# Diagnose installed parsers and node maps (--strict exits non-zero on problems)
+textbringer-tree-sitter doctor
+
 # Show parser directory
 textbringer-tree-sitter path
 ```
@@ -93,6 +97,8 @@ class MyMode < ProgrammingMode
   use_tree_sitter :ruby
 end
 ```
+
+See [Adding Lua](#worked-example-adding-lua) for a complete mode for a new language.
 
 ### Disabling Tree-sitter for Specific Modes
 
@@ -161,99 +167,112 @@ This shows both curated (built-in) and user-defined languages.
 
 ### Worked Example: Adding Lua
 
-Lua isn't in the curated list, so here's the full flow end to end, using
+Lua is not in the curated list, so it shows the full flow, using
 [tree-sitter-grammars/tree-sitter-lua](https://github.com/tree-sitter-grammars/tree-sitter-lua).
 
-1. Create the config file if you haven't already:
-
-   ```bash
-   textbringer-tree-sitter init
-   ```
-
-2. Append a Lua entry to `~/.textbringer/tree_sitter/languages.yml`:
+1. Create the config file with `textbringer-tree-sitter init`, then append this to
+   `~/.textbringer/tree_sitter/languages.yml`:
 
    ```yaml
    lua:
      repo: tree-sitter-grammars/tree-sitter-lua
      branch: main
+     commit: "99fc677e6971c425e8d407f59c77ab897e585c92"  # v0.2.0
    ```
 
-   No `build_cmd` is needed here — Lua's grammar has a plain `scanner.c`
-   (no C++ scanner), so the CLI's auto-detection in `guess_build_cmd`
-   picks the right compiler and flags on its own.
+   `commit` is optional, but pinning it keeps the build reproducible. `build_cmd` is only
+   needed when auto-detection fails. It runs as a shell command, so only use configuration
+   you trust.
 
-3. Build the parser and generate a node map in one step:
+2. Build the parser and generate a node map:
 
    ```bash
    textbringer-tree-sitter get lua
    ```
 
-   This clones the repo, builds `libtree-sitter-lua.{so,dylib}` into
-   `~/.textbringer/parsers/{platform}/`, then generates
-   `~/.textbringer/tree_sitter/node_maps/lua.rb` since Lua has no
-   node_map bundled with the gem.
+   The node map is written to `~/.textbringer/tree_sitter/node_maps/lua.rb`. Textbringer
+   loads files in that directory automatically. Running `get lua` again keeps your edits,
+   while `generate-map lua` overwrites them.
 
-4. Review the generated node map. The heuristic mapper does a
-   reasonable job on keywords, strings, and comments, but always
-   check the "Unmapped nodes" comment block at the bottom — this is
-   where node types the heuristics couldn't guess end up, and where
-   grammar-specific structural nodes (e.g. `assignment_statement`,
-   `function_declaration`) usually need a manual decision. Move any of
-   those you care about into a face, or leave them commented out to
-   mean "no highlighting for this node type":
+3. Edit the generated node map. The mapping is a heuristic guess, so it needs two fixes:
+
+   - Some keywords end up in the "Unmapped nodes" comment (`local`, `then`, `elseif`,
+     `repeat`, `break_statement`). Add them to `keyword`.
+   - Remove nodes that have children, such as `variable_declaration` and `function_call`.
+     Prefer leaf tokens: a mapped node that has children colors its whole span, and that
+     color ends at the first child with a different face.
+
+   The result looks like this (the node list depends on the grammar version):
 
    ```ruby
-   # lib/textbringer/tree_sitter/node_maps/lua.rb (excerpt)
    LUA_FEATURES = {
-     keyword: %i[end return goto do while until if else for in function global nil false true or and not],
-     variable: %i[identifier variable_list variable_declaration implicit_variable_declaration variable],
-     number: %i[number for_numeric_clause],
+     keyword: %i[end return goto do while until if else for in function nil false true or and not
+                 local then elseif repeat break_statement],
+     variable: %i[identifier],
+     number: %i[number],
      comment: %i[comment_content comment],
      string: %i[string_content string],
-     punctuation: %i[bracket_index_expression parenthesized_expression],
-     function_name: %i[function_call],
    }.freeze
    ```
 
-5. Load the node map from `~/.textbringer.rb`:
+4. Textbringer has no Lua mode, so define one in `~/.textbringer.rb`:
 
    ```ruby
-   require "~/.textbringer/tree_sitter/node_maps/lua.rb"
-   ```
-
-6. Wire up a Mode for `.lua` files (Textbringer doesn't ship a LuaMode,
-   so define a minimal one with `file_name_pattern`, the same
-   mechanism `RubyMode`/`CMode` use), also in `~/.textbringer.rb`:
-
-   ```ruby
-   class LuaMode < Textbringer::ProgrammingMode
+   class LuaMode < ProgrammingMode
      self.file_name_pattern = /\.lua\z/
      extend Textbringer::TreeSitterAdapter::ClassMethods
      use_tree_sitter :lua
+
+     # ProgrammingMode binds Enter and Tab to indent_line; without it they raise an error.
+     def indent_line
+     end
    end
    ```
 
-Opening a `.lua` file now highlights via the node map from step 4.
+Restart Textbringer and open a `.lua` file to see the result.
 
 #### Troubleshooting
 
-- **`Error: Build failed`** — the auto-detected build command
-  (`guess_build_cmd`) assumes a C or C++ scanner following the
-  standard tree-sitter layout (`src/parser.c` + optional
-  `src/scanner.{c,cc}`). Grammars with a nonstandard build (Rust
-  helpers, generated bindings) need an explicit `build_cmd` in
-  `languages.yml` — see the Zig/detailed-format example above.
-- **`LANGUAGE_VERSION` mismatch at load time** — `ruby_tree_sitter`
-  2.x accepts grammars built with tree-sitter ABI 6 through 14 (see
-  `TreeSitter::MIN_COMPATIBLE_LANGUAGE_VERSION`/`LANGUAGE_VERSION`, or
-  run `textbringer-tree-sitter doctor` to check installed parsers).
-  Check `src/parser.c`'s `#define LANGUAGE_VERSION` in the grammar
-  repo before adding it; pin a `commit:` if the default branch has
-  since moved to an incompatible version.
-- **Alias/name mismatches** — if the grammar's canonical name doesn't
-  match how you want to refer to it (e.g. `c-sharp` vs `csharp`), see
-  `lib/textbringer/tree_sitter/language_aliases.rb` for how curated
-  languages register aliases.
+- **No colors**: run `textbringer-tree-sitter doctor`. It reports parsers that fail to load,
+  grammars outside the supported ABI range, and missing node maps.
+- **Unsupported `LANGUAGE_VERSION`**: pin a `commit:` whose `src/parser.c` is within the range
+  printed by
+  `ruby -rtree_sitter -e 'p TreeSitter::MIN_COMPATIBLE_LANGUAGE_VERSION, TreeSitter::LANGUAGE_VERSION'`.
+- **`Error: Build failed`**: auto-detection expects `src/parser.c` and an optional
+  `src/scanner.c` or `src/scanner.cc`. Other layouts need an explicit `build_cmd`.
+- **Language not listed**: use a lowercase key, and check that the file is valid YAML with a
+  `repo` for each GitHub language.
+
+## Language Injection
+
+Ruby heredocs are highlighted in the language named by their tag:
+
+```ruby
+query = <<~SQL
+  SELECT * FROM #{table} WHERE id = 1
+SQL
+```
+
+This works for any tag that matches a language name (`SQL`, `HTML`, `JSON`, ...), as long as
+that language has a node map and its parser is installed (e.g. `textbringer-tree-sitter get sql`).
+Other tags, such as `EOS`, keep the plain string color. Restart Textbringer after installing a parser.
+
+To turn it off:
+
+```ruby
+CONFIG[:tree_sitter_injection] = false
+```
+
+To resolve tags yourself, register a rule for the same node type. It replaces the bundled one:
+
+```ruby
+Textbringer::TreeSitter::InjectionMaps.register(:ruby, [
+  { node_type: :heredoc_body, content: :heredoc_content, language: :sql }
+])
+```
+
+`language` is a Symbol or a Proc that receives the host node and the source text and returns a
+Symbol or `nil`.
 
 ## Customization
 

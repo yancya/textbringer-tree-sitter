@@ -82,7 +82,72 @@ class TestDoctor < Minitest::Test
     File.write(CLI.checksums_file, "{ not valid json")
 
     report = CLI.doctor_report(check_upstream: false)
-    assert_match(/none recorded/i, report)
+    assert_match(/could not read checksum file/i, report)
+    assert_equal false, CLI.doctor(strict: true, check_upstream: false)
+  end
+
+  def test_reports_checksums_json_that_is_not_an_object
+    FileUtils.mkdir_p(File.dirname(CLI.checksums_file))
+    File.write(CLI.checksums_file, "null")
+
+    assert_match(/malformed checksum file/, CLI.doctor_report(check_upstream: false))
+    assert_equal false, CLI.doctor(strict: true, check_upstream: false)
+  end
+
+  FakeLanguage = Struct.new(:version)
+
+  # Runs the block with a parser file in place and Language.load stubbed;
+  # returns the names Language.load was called with.
+  def with_loadable_parser(name, version: 14, error: nil)
+    require "tree_sitter"
+    FileUtils.mkdir_p(CLI.parser_dir)
+    File.write(File.join(CLI.parser_dir, "libtree-sitter-#{name}#{CLI.dylib_ext}"), "stub")
+    names = []
+    loader = lambda do |lang, _path|
+      raise ::TreeSitter::LanguageLoadError, error if error
+
+      names << lang
+      FakeLanguage.new(version)
+    end
+    ::TreeSitter::Language.stub(:load, loader) { yield }
+    names
+  end
+
+  def test_load_error_with_binary_message_is_reported
+    message = "Could not load symbol\nReason: k\xFF%8".b
+    with_loadable_parser("ruby", error: message) do
+      assert_match(/failed to load parser: Could not load symbol$/, CLI.doctor_report(check_upstream: false))
+      assert_equal false, CLI.doctor(strict: true, check_upstream: false)
+    end
+  end
+
+  def test_healthy_parser_passes_strict
+    with_loadable_parser("ruby") do
+      report = CLI.doctor_report(check_upstream: false)
+      refute_match(/warning/, report)
+      assert_match(/node map: bundled default/, report)
+      assert_equal true, CLI.doctor(strict: true, check_upstream: false)
+    end
+  end
+
+  def test_parser_outside_the_supported_abi_range_fails_strict
+    with_loadable_parser("ruby", version: 99) do
+      assert_match(/LANGUAGE_VERSION 99 outside supported range/, CLI.doctor_report(check_upstream: false))
+      assert_equal false, CLI.doctor(strict: true, check_upstream: false)
+    end
+  end
+
+  def test_missing_node_map_alone_does_not_fail_strict
+    with_loadable_parser("zig") do
+      assert_match(/no node map/, CLI.doctor_report(check_upstream: false))
+      assert_equal true, CLI.doctor(strict: true, check_upstream: false)
+    end
+  end
+
+  # The editor loads parsers by their normalized name, so doctor must too.
+  def test_loads_parsers_by_the_name_the_editor_uses
+    names = with_loadable_parser("embedded-template") { CLI.doctor_report(check_upstream: false) }
+    assert_equal ["embedded-template"], names
   end
 
   def test_skips_network_check_when_disabled

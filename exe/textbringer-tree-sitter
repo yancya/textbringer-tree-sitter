@@ -25,14 +25,25 @@ module TextbringerTreeSitterCLI
     java javascript json pascal php python ruby rust
   ].freeze
 
+  # Build command for grammars whose scanner is C++ (src/scanner.cc).
+  # On Linux, use the cc driver so parser.c is compiled as C: g++ rejects
+  # the designated initializers in current parser.c files.
+  def self.cxx_scanner_build_cmd(src_dir, out_file)
+    sources = ["-I#{src_dir}/src", "#{src_dir}/src/parser.c", "#{src_dir}/src/scanner.cc"]
+    if RbConfig::CONFIG["host_os"].include?("linux")
+      ["cc", "-shared", "-fPIC", "-O2", *sources, "-lstdc++", "-o", out_file]
+    else
+      ["c++", "-shared", "-fPIC", "-O2", "-std=c++14", *sources, "-o", out_file]
+    end
+  end
+
   # Requires building from source (not included in Faveod)
   BUILD_PARSERS = {
     hcl: {
       repo: "mitchellh/tree-sitter-hcl",
       branch: "main",
       build_cmd: ->(src_dir, out_file) {
-        ["c++", "-shared", "-fPIC", "-O2", "-std=c++14", "-I#{src_dir}/src",
-         "#{src_dir}/src/parser.c", "#{src_dir}/src/scanner.cc", "-o", out_file]
+        cxx_scanner_build_cmd(src_dir, out_file)
       }
     },
     yaml: {
@@ -73,9 +84,7 @@ module TextbringerTreeSitterCLI
       repo: "m-novikov/tree-sitter-sql",
       branch: "main",
       build_cmd: ->(src_dir, out_file) {
-        # scanner.cc requires C++
-        ["c++", "-shared", "-fPIC", "-O2", "-std=c++14", "-I#{src_dir}/src",
-         "#{src_dir}/src/parser.c", "#{src_dir}/src/scanner.cc", "-o", out_file]
+        cxx_scanner_build_cmd(src_dir, out_file)
       }
     },
     markdown: {
@@ -884,7 +893,8 @@ module TextbringerTreeSitterCLI
 
       begin
         require "tree_sitter"
-        ts_lang = ::TreeSitter::Language.load(lang_for_load(normalized), path)
+        # Same name as TreeSitterAdapter#get_parser, so the result matches what the editor sees
+        ts_lang = ::TreeSitter::Language.load(normalized, path)
         version = ts_lang.version
         min = ::TreeSitter::MIN_COMPATIBLE_LANGUAGE_VERSION
         max = ::TreeSitter::LANGUAGE_VERSION
@@ -893,30 +903,30 @@ module TextbringerTreeSitterCLI
           problem = true
         end
       rescue LoadError, ::TreeSitter::TreeSitterError, ::TreeSitter::LanguageLoadError => e
-        lines << "      warning: failed to load parser: #{e.message}"
+        # The message can be ASCII-8BIT with garbage bytes after the first line
+        message = e.message.dup.force_encoding(Encoding::UTF_8).scrub.lines.first.to_s.chomp
+        lines << "      warning: failed to load parser: #{message}"
         problem = true
       end
 
       has_node_map = Textbringer::TreeSitter::NodeMaps.available_languages.include?(normalized.to_sym)
-      user_map_path = File.join(node_map_dir, "#{lang_for_load(normalized)}.rb")
+      user_map_path = File.join(node_map_dir, "#{normalized.tr('-', '_')}.rb")
       if has_node_map
         lines << "      node map: bundled default"
       elsif File.exist?(user_map_path)
         lines << "      node map: user-defined (#{user_map_path})"
       else
-        lines << "      warning: no node map registered (missing node map)"
-        problem = true
+        # Not a problem for --strict: get-all and get --no-map leave this state on purpose
+        lines << "      warning: no node map registered (highlighting unavailable; try: generate-map #{normalized})"
       end
 
       [lines.join("\n"), problem]
     end
 
-    def lang_for_load(normalized)
-      normalized.tr("-", "_")
-    end
-
     def doctor_check_checksums
-      checksums = load_checksums
+      # load_checksums treats a corrupt file as empty, so parse it here to report corruption
+      checksums = File.exist?(checksums_file) ? JSON.parse(File.read(checksums_file)) : {}
+      return ["  warning: malformed checksum file (expected a JSON object)", true] unless checksums.is_a?(Hash)
       return ["  (none recorded yet -- checksums are recorded per download URL the first time it's fetched)", false] if checksums.empty?
 
       # checksums.json is keyed by download URL, not by installed file, so this can only
@@ -928,6 +938,8 @@ module TextbringerTreeSitterCLI
         "  #{url} -> #{digest}"
       end
       [lines.join("\n"), false]
+    rescue JSON::ParserError, SystemCallError => e
+      ["  warning: could not read checksum file: #{e.message}", true]
     end
 
     def doctor_check_upstream_release(current)
@@ -940,7 +952,7 @@ module TextbringerTreeSitterCLI
       if latest == current
         ["  Faveod/tree-sitter-parsers: up to date (#{current})", false]
       else
-        ["  Faveod/tree-sitter-parsers: #{current} installed, #{latest} available", false]
+        ["  Faveod/tree-sitter-parsers: pinned #{current}, latest #{latest}", false]
       end
     rescue => e
       ["  Faveod/tree-sitter-parsers: could not check upstream release (#{e.message})", false]
@@ -954,7 +966,7 @@ module TextbringerTreeSitterCLI
       out << ""
       out << "Platform: #{platform} (Faveod: #{faveod_platform})"
       out << "Parser directory: #{parser_dir}"
-      out << "  (override with CONFIG[:tree_sitter_parser_dir] in ~/.textbringer.rb)"
+      out << "  (CONFIG[:tree_sitter_parser_dir] in ~/.textbringer.rb is not checked)"
       out << ""
 
       out << "Installed parsers:"
@@ -1013,8 +1025,8 @@ module TextbringerTreeSitterCLI
           textbringer-tree-sitter generate-map <lang> (Re)generate node_map for installed parser
           textbringer-tree-sitter init                Create user config file for custom languages
           textbringer-tree-sitter path                Show parser directory
-          textbringer-tree-sitter doctor               Diagnose parser dir, installed parsers, node maps
-          textbringer-tree-sitter doctor --strict      Same, but exit non-zero if problems are found
+          textbringer-tree-sitter doctor              Diagnose parser dir, installed parsers, node maps
+          textbringer-tree-sitter doctor --strict     Same, but exit non-zero if problems are found
 
         Examples:
           textbringer-tree-sitter get markdown        Build parser + generate node_map

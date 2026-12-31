@@ -336,4 +336,14 @@ class TestLanguageConfig < Minitest::Test
       ENV["TEXTBRINGER_TREE_SITTER_NO_DOWNLOAD"] = previous
     end
   end
+
+  def test_cxx_scanner_grammars_compile_parser_c_as_c_on_linux
+    %i[hcl sql].each do |lang|
+      cmd = TextbringerTreeSitterCLI::BUILD_PARSERS[lang][:build_cmd].call("/src", "/out.so")
+      linux = RbConfig::CONFIG["host_os"].include?("linux")
+      assert_equal linux ? "cc" : "c++", cmd.first
+      assert_equal linux, cmd.include?("-lstdc++")
+      assert_includes cmd, "/src/src/scanner.cc"
+    end
+  end
 end
