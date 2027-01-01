@@ -1,7 +1,7 @@
 # #77 Language injection: 全体の整合と残ギャップ
 
 - 対象: [#77](https://github.com/yancya/textbringer-tree-sitter/issues/77) と、その子 issue #78〜#82
-- 確認日: 2026-12-31
+- 確認日: 2026-12-31（Linux 実パーサー検証を 2027-01-01 に追記）
 - 比較した版: `main`（`f41148b`、`version.rb` は 3.2.0）、タグ `v3.1.0`、[PR #110](https://github.com/yancya/textbringer-tree-sitter/pull/110)（`61d67de`）
 - 性質: 照合の記録。挙動を変える変更は含まない。issue の起票、タグ、リリースはしていない。
 
@@ -159,6 +159,14 @@ SQL は入れ物をほとんど NodeMap に持たないので目立たない。
   `ci.yml` は `bundle exec rake test` だけを実行するので、heredoc と ERB の結合テストは CI では全部 skip になる。
   注入の回帰のうち CI が拾えるのは、偽パーサーで書いた部分だけである。
   手順は `CI_PARSER_SETUP.md` にあるが、`ci.yml` には入っていない。
+- **Faveod v5.5 の `tree-sitter-python`（0.25.0）と `PYTHON` NodeMap の不整合（#77 外の既存問題）。**
+  Linux x64 で Faveod v5.5 を新規取得して全件テストを走らせたところ、`NodeMapValidatorTest#test_python_node_map_validity` が `except_group_clause` 不在で 1 件失敗した。
+  macOS 側は旧 Faveod（v4.11/v5.0）のキャッシュ済みパーサーが残っていたため表面化していなかった。
+- **`markdown` パーサー導入時の seed 依存のテスト分離漏れ（#77 外の既存問題）。**
+  `MarkdownIntegrationTest` が登録した `:markdown` のカスタム NodeMap が後続テストに残留する（`teardown` が無く、`TestLanguageConfig#setup` も `NodeMaps.clear_custom_maps` を呼ばない）。
+  `MarkdownIntegrationTest` が `TestLanguageConfig` より先に実行される順序（例: `--seed 45046`）だと、`test_get_exits_with_failure_when_map_generation_fails` と `test_get_preserves_edited_node_map_until_explicit_regeneration` の 2 件が失敗する。
+- **Faveod v5.5 は `linux-arm64` 向け tarball を配布していない。**
+  配布対象は `linux-x64` と `macos-arm64` のみのため、Linux arm64 では `get-all` が 404 になる（ソースビルド系の `hcl` / `sql` / `markdown` はビルド成功）。
 - **`txtb` の確認が手作業になっている。**
   今回は [75-verify/pty_txtb.rb](75-verify/pty_txtb.rb) を使い回して確認できた。
   リリース前のスモーク（#110 のチェックリスト 6）にそのまま使える。
@@ -181,7 +189,7 @@ SQL は入れ物をほとんど NodeMap に持たないので目立たない。
 1. **heredoc の注入を葉だけの走査にそろえ、閉じ tag の色を保つ**（B1 と B2）。
    同じ箇所の修正で両方直る見込みがある。3.2.x で出せる大きさである。
 2. **CI に ruby / sql / html / json / embedded-template のパーサーを入れる**（C）。
-   1 の修正を CI で守るために先にやる価値がある。
+   1 の修正を CI で守るために先にやる価値がある。なお `python` や `markdown` まで CI で有効化する場合は、上記の `PYTHON` NodeMap（`except_group_clause`）と `MarkdownIntegrationTest` / `TestLanguageConfig` のテスト分離漏れも併せて直す必要がある。
 3. **非 HTML の ERB を拡張子から解決する**（D）。
    `resolve_injection_language` にバッファを渡す変更が要るので、単独の issue にする。
 
@@ -190,6 +198,15 @@ B3 と、D の残りは #72 のロードマップに 1 行ずつ足せば足り�
 ## 検証したこと
 
 - `bundle exec rake test`（`main` + この PR、macOS arm64、Ruby 4.0.10、実パーサーあり）: 253 runs, 1549 assertions, 0 failures, 0 skips。
+- **Linux x64（Debian 13、Ruby 3.4.13、Faveod v5.5 `linux-x64` + `hcl` / `sql` / `markdown` ソースビルド）:**
+  - `exe/textbringer-tree-sitter get-all` と `get hcl` / `get sql` / `get markdown` が成功し、`doctor` は `Result: OK`。
+  - Language injection 関連テスト（`test_tree_sitter_injection.rb`・`test_heredoc_injection_integration.rb`・`test_erb_injection_integration.rb`）: 43 runs, 466 assertions, 0 failures, 0 errors, 0 skips。
+  - `bundle exec rake test` 全件: 253 runs, 1549 assertions, 1 failure, 0 errors, 0 skips。失敗 1 件は #77 とは無関係の `NodeMapValidatorTest#test_python_node_map_validity`（Faveod v5.5 の `tree-sitter-python 0.25.0` に `except_group_clause` が無いため）。残り 252 件はすべて通過。
+  - `sim.rb`: 各入力の face 判定は macOS arm64 と完全一致（B1・B2・`injection=false` とも再現）。15 回中央値（Apple Silicon 上の `amd64` コンテナ参考値）は 50 heredocs: cold 5.47 ms / warm 4.70 ms / off 1.17 ms、300 heredocs: cold 31.37 ms / warm 32.38 ms / off 8.06 ms、ERB 300 行: cold 42.40 ms / warm 38.55 ms / off 17.07 ms。
+  - クリーン環境での `gem build` → `gem install`（`extconf.rb` によるデフォルト 5 パーサー自動取得 + `get html` / `get embedded-template` / `get sql`、チェックサム検証と同梱 NodeMap 適用を確認）のうえ、本物の `txtb`（Textbringer 28）を pty で起動し、`heredoc.rb`・`plain.rb`・`index.html.erb` および `CONFIG[:tree_sitter_injection] = false` の端末出力色が macOS と一致することを確認。
+- **Linux arm64（Debian 13、Ruby 3.4.13）:**
+  - Faveod v5.5 に `linux-arm64` 向け tarball が無いため `get-all` は 404。ソースビルド系の `hcl` / `sql` / `markdown` はビルド成功。
+  - `markdown` パーサー導入状態での `bundle exec rake test`（`--seed 45046`）で、`MarkdownIntegrationTest` → `TestLanguageConfig` のカスタム NodeMap 残留による 2 件失敗を検出。
 - 本物の `txtb`（Textbringer 28）を pty で起動し、端末に出た色を読んだ。
   checkout から gem を作り、作業用のディレクトリだけに入れて使った。
   - `heredoc.rb`: SQL のキーワードと識別子に色が付き、`#{id}` は Ruby の色のまま。未知の tag `EOS` は全体が文字列の色。
@@ -202,8 +219,8 @@ B3 と、D の残りは #72 のロードマップに 1 行ずつ足せば足り�
 
 確認していないこと:
 
-- Linux と x64 での実パーサーの動作。
-- 公開後の gem をクリーンな環境に入れた場合の動作（#110 のチェックリスト 6）。
+- 公開後の gem を RubyGems からクリーンな環境に入れた場合の動作（#110 のチェックリスト 6。checkout からビルドした `.gem` のクリーン `gem install` は Linux x64 で確認済み）。
+- Linux arm64 での全件実パーサー検証（Faveod v5.5 に `linux-arm64` 向け prebuilt が無いため）。
 - 起票案 1 の修正が実際に 1 か所で済むか。見込みであり、試していない。
 
 ## 再現の手順
