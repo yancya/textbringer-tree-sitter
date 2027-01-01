@@ -46,7 +46,8 @@ textbringer-tree-sitter path                # parser ディレクトリ表示
 
 - **Faveod prebuilt**: bash, c, c-sharp, cobol, embedded-template, groovy, haml, html, java, javascript, json, pascal, php, python, ruby, rust
 - **ビルド必須**: hcl, yaml, go, typescript, tsx, sql, markdown (各リポジトリから clone & build)
-- **Faveod の prebuilt があるのは `macos-arm64` と `linux-x64` だけ**（`Platform::FAVEOD_PREBUILT_PLATFORMS`）。それ以外（`linux-arm64`、`macos-x64`）では `get` / `get-all` が Faveod のリリースに添付された `parsers.toml` を読み、同じ ref のソースからビルドする。`gem install` はビルドせず案内だけ出す。手元で試すときは `RbConfig::CONFIG["host_os"]` / `["host_cpu"]` を書き換えてから `exe/textbringer-tree-sitter` を `load` すればプラットフォームを偽装できる（`test/test_faveod_source_fallback.rb` 参照）
+- **Faveod の prebuilt があるのは `macos-arm64` と `linux-x64` だけ**（`Platform::FAVEOD_PREBUILT_PLATFORMS`）。それ以外（`linux-arm64`、`macos-x64`）では `get` / `get-all` が Faveod のリリースに添付された `parsers.toml` を読み、同じ ref のソースからビルドする。`gem install` はビルドせず案内だけ出す。手元で試すときは `RbConfig::CONFIG["host_os"]` / `["host_cpu"]` を書き換えてから `exe/textbringer-tree-sitter` を `load` すればプラットフォームを偽装できる（`test/test_faveod_source_fallback.rb` 参照）。偽装では拾えない問題もあるので、CLI やテストを触ったら Linux arm64 のコンテナ（`container run --arch arm64 ruby:3.4-slim`、手順は `docs/investigations/77-injection-milestone-review.md` の「再現の手順」）で `bundle exec rake test` を 1 回通す。tarball 経路のテストは `Platform.faveod_prebuilt?` を真に固定すること（固定しないと Linux arm64 でだけ落ちる）
+- **`ruby_tree_sitter` 2.1.1 は `require "pathname"` なしで `Pathname()` を呼ぶ**。Bundler が `pathname` を読むので `bundle exec` とテストでは出ず、Ruby 4.0 は `Pathname` が組み込みなので手元でも出ない。gem から入れた CLI を Ruby 3.3 / 3.4 で動かしたときだけ落ちる。CLI は自分で `require "pathname"` している。Bundler 抜きの挙動を別プロセスで試すときは `RUBYOPT` に加えて `BUNDLER_SETUP` も消す（RubyGems が `BUNDLER_SETUP` を見て Bundler を読み込む）
 
 ## アーキテクチャ
 

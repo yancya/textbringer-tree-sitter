@@ -1,7 +1,7 @@
 # #77 Language injection: 全体の整合と残ギャップ
 
 - 対象: [#77](https://github.com/yancya/textbringer-tree-sitter/issues/77) と、その子 issue #78〜#82
-- 確認日: 2026-12-31（Linux 実パーサー検証および Python NodeMap `except_group_clause` 不整合の調査・修正案を 2027-01-01 に追記）
+- 確認日: 2026-12-31（Linux 実パーサー検証および Python NodeMap `except_group_clause` 不整合の調査・修正案を 2027-01-01 に追記。同日、Linux arm64 の実環境で Markdown のテスト分離修正とソースビルドを再検証し、結果と追加修正 2 件を追記）
 - 比較した版: `main`（`f41148b`、`version.rb` は 3.2.0）、タグ `v3.1.0`、[PR #110](https://github.com/yancya/textbringer-tree-sitter/pull/110)（`61d67de`）
 - 性質: 照合の記録とテスト補強、および Linux 検証で見つかった `PYTHON` NodeMap の廃止ノード削除（ハイライト挙動の変化なし）。issue の起票、タグ、リリースはしていない。
 
@@ -176,13 +176,16 @@ SQL は入れ物をほとんど NodeMap に持たないので目立たない。
     done
     ```
 
-  - 両クラスの `teardown` で `NodeMaps.clear_custom_maps` を呼び、登録した側で片付ける。CLI と `TestLanguageConfig` は変更しない。macOS arm64（Ruby 4.0.10）で上記の各 3 件は修正前の 1 failure / 1 error から全件成功。実パーサーありの全件テストは seed 45046・1・3 で各 254 件成功、skip なし。空の HOME では seed 45046 で 254 件中 39 件 skip、失敗なし。Linux arm64 での修正後の再実行は未確認。
+  - 両クラスの `teardown` で `NodeMaps.clear_custom_maps` を呼び、登録した側で片付ける。CLI と `TestLanguageConfig` は変更しない。macOS arm64（Ruby 4.0.10）で上記の各 3 件は修正前の 1 failure / 1 error から全件成功。実パーサーありの全件テストは seed 45046・1・3 で各 254 件成功、skip なし。空の HOME では seed 45046 で 254 件中 39 件 skip、失敗なし。Linux arm64 の実環境（コンテナ、Debian 13、Ruby 3.4.13）でも、修正前の `8789396` は seed 45046 で同じ 1 failure / 1 error、`1ee7961` は seed 45046・1・3 で各 254 件成功、skip なし。上の登録元別コマンドも `markdown`・`plugin` の両方で 1 failure / 1 error から全件成功に変わった。
 - **Faveod は `linux-arm64` 向け tarball を配布していない（#77 外の既存問題 → 本 PR に修正案を反映）。**
   - **現象:** Linux arm64 では `get-all` と `get ruby` などが `404 Not Found` の 1 行だけで失敗する。`gem install` も既定の 5 パーサーを入れられず、同じ 404 を出して成功扱いで終わる。次に何をすればよいかは出ない。
   - **原因:** Faveod の `cd.yml` はビルド対象を `linux-x64` と `macos-arm64` の 2 つに固定している。リリースの添付物は `v4.9`・`v4.11`・`v5.0`・`v5.5`・`v5.6` のどれも同じ 2 つで、`linux-arm64` は過去にも出ていない。`Platform.faveod_platform` は `macos-x64` も返すが、これも配布されていないので Intel Mac でも同じ 404 になる。上流に arm64 を求める issue や PR は無い。
   - **ソースからは作れる。** Faveod は各リリースに `parsers.toml`（ビルドに使う `tsdl` の設定）を添付していて、16 言語それぞれのリポジトリと ref が書いてある。`bash = "0.23.3"` の形は `tree-sitter/tree-sitter-bash` のタグ `v0.23.3`、`{ from = ..., ref = ... }` の形はそのリポジトリのコミットを指す。16 言語とも `src/parser.c` がコミット済みで、スキャナは C だけである。`php` だけ文法が `php/` の下にある。つまり `hcl` などと同じ `cc -shared` でビルドできる。
   - **修正案:** prebuilt の無いプラットフォームでは tarball を取りに行かず、`parsers.toml` を読んで同じ ref からビルドする（`get <lang>` と `get-all`）。`FAVEOD_VERSION` に対応する `parsers.toml` を実行時に取るので、バージョンを上げても ref の表を手で直す必要は無い。`gem install`（`extconf.rb`）はビルドせず、`get-all` を案内して終わる。`doctor` はプラットフォームの行に prebuilt が無いことを 1 行足す。prebuilt のあるプラットフォームの動きは変えていない。
   - **採らなかった案:** (1) 案内だけ出して手作業に任せる。利用者は 16 個のリポジトリと ref を自分で調べることになる。(2) `tsdl` を入れさせる。`tsdl` は `linux-arm64` のバイナリを配っているが、依存が 1 つ増え、出力ファイル名（`libtree-sitter-c-sharp`）がエディタの読む名前（`csharp`）と合わない。(3) このリポジトリで arm64 の tarball を作って配る。配布物の管理が増える。(4) ref の表を gem に持つ。`bump_faveod_version.sh` の書き換え対象が増える。
+  - **Linux arm64 の実環境で通した（2027-01-01）。** `get ruby`・`get-all`・`doctor --strict`・`gem install` の案内・本物の `txtb` まで確認できた。数字は「検証したこと」にある。ただし実環境でしか出ない問題が 2 つ見つかり、どちらもこの PR で直した。
+    - **`TestLanguageConfig` の 1 件が prebuilt のあるプラットフォームを前提にしていた（`1493778`）。** `test_get_all_reports_installation_and_checksum_and_extraction_failures` は tarball のダウンロードを差し替えて `get-all` を呼ぶ。Linux arm64 では `get-all` がソースビルドへ進むので差し替えた tarball に届かず、終了値が 0 ではなく 1 になる（`ff5a70a` で 276 件中 1 failure）。プラットフォーム名の偽装は `test_faveod_source_fallback.rb` の中だけだったので、macOS と CI（Ubuntu x64）では出なかった。`with_download` で `Platform.faveod_prebuilt?` を真に固定した。製品コードは変えていない。
+    - **gem から入れた CLI が Ruby 3.4 で `tree_sitter` を読めない（`57375af`、既存の問題）。** `ruby_tree_sitter` 2.1.1 の `lib/tree_sitter/mixins/language.rb` は `require "pathname"` なしで `Pathname()` を呼ぶ。Bundler は自分で `pathname` を読むので `bundle exec` では出ず、Ruby 4.0 は `Pathname` が組み込みなので macOS の手元でも出ない。`gem install` した CLI を Ruby 3.4 で動かすと、パーサーを 1 つでも入れたあとの `doctor` と、`generate-map`（`get yaml` などマップを生成する `get` を含む）が `NoMethodError` で落ちる。プラットフォームには依らず、`main` にもある。エディタは Textbringer が `pathname` を読むので影響を受けない。CLI の先頭で `require "pathname"` するようにし、Bundler 抜きの別プロセスで確かめるテストを 1 件足した。上流（`Faveod/ruby-tree-sitter`）には報告していない。
   - **残る違い:** ソースからビルドしたパーサーは Faveod の tarball とバイト単位では一致しない（`tsdl` は `tree-sitter` 0.26.5 で生成し直している可能性がある）。文法のソースは同じ ref である。タグで指定された 10 言語は、タグが動かされると中身が変わる。`parsers.toml` 自体は既存の `checksums.json`（初回記録、以後照合）で守られる。
 - **`txtb` の確認が手作業になっている。**
   今回は [75-verify/pty_txtb.rb](75-verify/pty_txtb.rb) を使い回して確認できた。
@@ -229,6 +232,26 @@ B3 と、D の残りは #72 のロードマップに 1 行ずつ足せば足り�
 - **Linux arm64（Debian 13、Ruby 3.4.13）:**
   - Faveod v5.5 に `linux-arm64` 向け tarball が無いため `get-all` は 404。ソースビルド系の `hcl` / `sql` / `markdown` はビルド成功。
   - `markdown` パーサー導入状態での `bundle exec rake test`（`--seed 45046`）で、カスタム NodeMap が残り、`TestLanguageConfig` の 2 件が失敗した（修正前）。
+- **Linux arm64 の実環境での再検証（2027-01-01。Apple Silicon 上の `container` 1.0.0 で `ruby:3.4-slim` を `--arch arm64` で起動。エミュレーションなし。Linux 6.18.15 aarch64、Debian 13、Ruby 3.4.13、gcc 14.2.0、`ruby_tree_sitter` 2.1.1 `aarch64-linux-gnu`）:**
+  - Markdown のテスト分離:
+    - 修正前（`8789396`、19 言語の実パーサーあり、seed 45046）: 254 runs, 1544 assertions, 1 failure, 1 error, 0 skips。失敗は `test_get_exits_with_failure_when_map_generation_fails`、エラーは `test_get_preserves_edited_node_map_until_explicit_regeneration` で、macOS と同じ 2 件。
+    - 修正後（`1ee7961`）: seed 45046・1・3 で各 254 runs, 1552 assertions, 0 failures, 0 errors, 0 skips。
+    - 登録元別のコマンド（パーサーなし、seed 3）: 修正前は `markdown`・`plugin` とも 3 runs, 1 failure, 1 error。修正後はどちらも 3 runs, 0 failures, 0 errors。
+  - ソースビルド（修正前 `1ee7961`）: `get-all` と `get ruby` はどちらも `404 Not Found` で終了値 1。
+  - ソースビルド（修正後、空の HOME）:
+    - `get ruby`: `Faveod/tree-sitter-ruby` の固定コミットからビルドして終了値 0。同梱の NodeMap を使う。
+    - `get-all`: 16 言語すべてをビルドして終了値 0（25 秒）。404 は出ない。できた `.so` は `ELF 64-bit LSB shared object, ARM aarch64`。`checksums.json` には `parsers.toml` の 1 件だけが記録される。2 回目は全件 `already installed` で終了値 0。
+    - `doctor --strict`: 16 言語すべてが読み込めて `Result: OK`。`hcl` / `sql` / `markdown` を足した 19 言語でも `Result: OK`。
+  - 全件テスト（先頭の `57375af`）:
+    - ソースビルドした 16 言語だけ: 277 runs, 1613 assertions, 0 failures, 0 errors, 18 skips。
+    - 19 言語: seed 45046・1・3 で各 277 runs, 1660 assertions, 0 failures, 0 errors, 0 skips。macOS arm64（Faveod の prebuilt、Ruby 4.0.10）の 277 runs, 1660 assertions と同数。
+    - 空の HOME: 277 runs, 1435 assertions, 0 failures, 0 errors, 39 skips。
+    - `ff5a70a` のままでは空の HOME で 276 runs, 1428 assertions, 1 failure（上記の `TestLanguageConfig` の 1 件）。`1493778` で解消。
+  - クリーンな `gem build` → `gem install`（Bundler なし）:
+    - `gem install` は終了値 0。`extconf.rb` は 404 を出さず、prebuilt が無いことと `get-all` / `get ruby` の案内を出す。パーサーは 0 個のまま。
+    - 入れた CLI で `get-all`（23 秒）と `get sql` が終了値 0。`doctor --strict` は 17 言語で `Result: OK`、`generate-map ruby` も終了値 0。`57375af` の前は、この `doctor` と `generate-map` が `undefined method 'Pathname' for module TreeSitter` で落ちた。
+    - 本物の `txtb`（Textbringer 28）を pty で起動。`heredoc.rb`・`plain.rb`・`index.html.erb` と、`CONFIG[:tree_sitter_injection] = false` での `heredoc.rb`・`index.html.erb` の端末出力は、起動時の警告文と終了時の 1 行を除いて macOS arm64 と色番号・文字列とも一致。
+  - `sim.rb`: face の割り当ては macOS arm64 と全行一致。15 回中央値は 50 heredocs: cold 3.29 ms / warm 2.93 ms / off 0.88 ms、300 heredocs: cold 19.53 ms / warm 19.60 ms / off 5.02 ms、ERB 300 行: cold 26.07 ms / warm 24.19 ms / off 10.81 ms（同じ機械の macOS 側は 2.55 / 2.41 / 0.62、15.68 / 15.30 / 4.06、21.45 / 19.21 / 8.74）。
 - **prebuilt の無いプラットフォーム向けのソースビルド（macOS arm64 上でプラットフォーム名だけ `linux-arm64` に偽装、Ruby 4.0.10）:**
   - 修正前の 404 は、配布物の一覧（`gh api repos/Faveod/tree-sitter-parsers/releases/tags/v5.5`）に `linux-arm64` と `macos-x64` が無いことで確認した。
   - `get-all`: 実際の上流リポジトリから 16 言語すべてをビルドして成功（約 23 秒、終了コード 0）。
@@ -248,7 +271,8 @@ B3 と、D の残りは #72 のロードマップに 1 行ずつ足せば足り�
 確認していないこと:
 
 - 公開後の gem を RubyGems からクリーンな環境に入れた場合の動作（#110 のチェックリスト 6。checkout からビルドした `.gem` のクリーン `gem install` は Linux x64 で確認済み）。
-- Linux arm64 の実機でのソースビルドと全件実パーサー検証。今回はコンテナ実行環境が動いておらず、プラットフォーム名を偽装した macOS arm64 で代えた。ビルドに使うのは `git` と `cc -shared -fPIC` だけで、同じコマンドが Linux arm64 で `hcl` / `sql` / `markdown` をビルドできることは確認済みである。
+- Linux arm64 の物理機での動作。上の再検証は Apple Silicon 上の Linux arm64 コンテナ（軽量 VM、カーネルもユーザーランドも aarch64）で行った。Raspberry Pi などの実ボードや、glibc 以外（Alpine の musl）では試していない。
+- Ruby 3.3 での `57375af` の確認。CI の Ruby 3.3 ジョブに任せている。
 - Intel Mac（`macos-x64`）での動作。同じ経路を通るが、実機では試していない。
 - 起票案 1 の修正が実際に 1 か所で済むか。見込みであり、試していない。
 
@@ -270,6 +294,26 @@ HOME=$S/home TEXTBRINGER_TREE_SITTER_NO_DOWNLOAD=1 \
 for f in heredoc.rb plain.rb index.html.erb; do
   ruby docs/investigations/75-verify/pty_txtb.rb $S/home $S/gems:$D docs/investigations/77-verify/$f
 done
+```
+
+Linux arm64 は、Apple Silicon の Mac なら `container`（または Docker）で同じことができる。
+`pty_txtb.rb` は `ruby` と同じディレクトリの `txtb` を起動するので、公式イメージでは symlink を 1 本張る。
+
+```sh
+container system start
+container run --rm -it --arch arm64 -v "$PWD":/src ruby:3.4-slim bash
+# 以下コンテナの中
+apt-get update && apt-get install -y git build-essential libncurses-dev libyaml-dev libffi-dev
+git config --global --add safe.directory '*'
+git clone /src /work && cd /work && bundle install
+bundle exec ruby exe/textbringer-tree-sitter get-all          # 16 言語をソースからビルド
+for l in hcl sql markdown; do bundle exec ruby exe/textbringer-tree-sitter get $l; done
+bundle exec ruby exe/textbringer-tree-sitter doctor --strict
+bundle exec rake test TESTOPTS=--seed=45046                   # skip 0 で通る
+gem build textbringer-tree-sitter.gemspec -o /tmp/tts.gem
+(cd / && gem install --no-document /tmp/tts.gem && textbringer-tree-sitter doctor --strict)
+ln -sf "$(gem env gemdir)/bin/txtb" /usr/local/bin/txtb
+ruby docs/investigations/75-verify/pty_txtb.rb "$HOME" "$(gem env gemdir)" docs/investigations/77-verify/heredoc.rb
 ```
 
 `pty_txtb.rb` の出力は、端末に出た色番号と文字列の組である。
