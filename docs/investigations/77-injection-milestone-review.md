@@ -11,6 +11,13 @@
 
 以下は調査当時の記録で、検証に使ったコミット番号は rebase 前のもの。ガイドと CLI の `pathname` 読み込みは #115、バージョン 3.2.1 への更新は #116、Markdown のテスト分離は #117 で main に入った。#114 では CLI の回帰テストを残し、重複する修正は除いた。Python NodeMap の修正と Faveod のソースビルド対応は引き続き #114 に含む。
 
+rebase 後の先頭を Linux arm64 の実環境（同じコンテナ構成、Debian 13、Ruby 3.4.13）でもう一度通した（2027-01-01）。
+
+- 空の HOME: 286 runs, 1439 assertions, 0 failures, 0 errors, 47 skips。
+- `get-all` と `get hcl` / `sql` / `markdown` が終了値 0、`doctor --strict` は `Result: OK`。
+- 19 言語の実パーサー: seed 45046・1・3 とも 286 runs, 1679 assertions, 0 failures, 0 errors, 0 skips。macOS arm64（Ruby 4.0.10）も同数。
+- #115 が `main` に足した `test_cli_loads_tree_sitter_without_bundler` は、`bundle exec` の下では効いていなかった。子プロセスの `RUBYOPT` だけを消していたが、`bundle exec` は `BUNDLER_SETUP` も設定し、RubyGems がそれを見て Bundler を読み込むので、子プロセスでも `pathname` が読まれる。Linux arm64 で CLI の `require "pathname"` を消してもこのテストは通った。`BUNDLER_SETUP` も消すようにすると `NoMethodError` で落ち、`require` を戻すと通る。テストの 1 行だけを直した（製品コードの変更なし）。
+
 ## 調査時点の結論
 
 S1〜S4 は実装もマージも済んでいて、#77 の設計と食い違う点は無い。
