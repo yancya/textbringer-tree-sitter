@@ -18,6 +18,7 @@ class PluginIntegrationTest < Minitest::Test
   end
 
   def teardown
+    Textbringer::TreeSitter::NodeMaps.clear_custom_maps
     remove_test_modes
   end
 

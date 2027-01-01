@@ -14,6 +14,10 @@ class MarkdownIntegrationTest < Minitest::Test
     Textbringer::CONFIG.clear
   end
 
+  def teardown
+    Textbringer::TreeSitter::NodeMaps.clear_custom_maps
+  end
+
   def test_user_node_map_can_be_registered
     # Register a user-defined node_map
     custom_map = {
