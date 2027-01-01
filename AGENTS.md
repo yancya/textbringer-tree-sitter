@@ -46,6 +46,7 @@ textbringer-tree-sitter path                # parser ディレクトリ表示
 
 - **Faveod prebuilt**: bash, c, c-sharp, cobol, embedded-template, groovy, haml, html, java, javascript, json, pascal, php, python, ruby, rust
 - **ビルド必須**: hcl, yaml, go, typescript, tsx, sql, markdown (各リポジトリから clone & build)
+- **Faveod の prebuilt があるのは `macos-arm64` と `linux-x64` だけ**（`Platform::FAVEOD_PREBUILT_PLATFORMS`）。それ以外（`linux-arm64`、`macos-x64`）では `get` / `get-all` が Faveod のリリースに添付された `parsers.toml` を読み、同じ ref のソースからビルドする。`gem install` はビルドせず案内だけ出す。手元で試すときは `RbConfig::CONFIG["host_os"]` / `["host_cpu"]` を書き換えてから `exe/textbringer-tree-sitter` を `load` すればプラットフォームを偽装できる（`test/test_faveod_source_fallback.rb` 参照）
 
 ## アーキテクチャ
 

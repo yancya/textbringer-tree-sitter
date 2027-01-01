@@ -107,6 +107,17 @@ def download_and_extract_parsers
     return true
   end
 
+  # Faveod のプリビルドは一部のプラットフォームにしか無い。無いところでは
+  # 404 にせず、ソースからビルドする手順を案内する（gem install 中にはビルドしない）
+  unless Textbringer::TreeSitter::Platform.faveod_prebuilt?
+    puts "  Faveod publishes no prebuilt parsers for #{faveod_platform} " \
+         "(only #{Textbringer::TreeSitter::Platform::FAVEOD_PREBUILT_PLATFORMS.join(', ')})."
+    puts "  No parsers were installed. Build them from source (needs git and cc):"
+    puts "    $ textbringer-tree-sitter get-all        # every Faveod parser"
+    puts "    $ textbringer-tree-sitter get ruby       # or one at a time"
+    return true
+  end
+
   url = "https://github.com/Faveod/tree-sitter-parsers/releases/download/#{FAVEOD_VERSION}/tree-sitter-parsers-#{FAVEOD_VERSION.delete('v')}-#{faveod_platform}.tar.gz"
 
   puts "  Downloading parsers from Faveod..."

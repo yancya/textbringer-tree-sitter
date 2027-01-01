@@ -5,6 +5,10 @@ require "rbconfig"
 module Textbringer
   module TreeSitter
     module Platform
+      # Platforms Faveod/tree-sitter-parsers publishes prebuilt tarballs for.
+      # Everything else (linux-arm64, macos-x64, ...) has to build from source.
+      FAVEOD_PREBUILT_PLATFORMS = %w[macos-arm64 linux-x64].freeze
+
       class << self
         # Detect OS and architecture
         # @return [String] platform string in format "os-arch" (e.g., "darwin-arm64", "linux-x64")
@@ -31,6 +35,13 @@ module Textbringer
           when /darwin/i then ".dylib"
           else ".so"
           end
+        end
+
+        # Whether Faveod publishes a prebuilt tarball for the platform
+        # @param name [String] Faveod platform name (defaults to the current platform)
+        # @return [Boolean]
+        def faveod_prebuilt?(name = faveod_platform)
+          FAVEOD_PREBUILT_PLATFORMS.include?(name)
         end
 
         # Convert platform string to Faveod naming convention
