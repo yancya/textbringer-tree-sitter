@@ -58,6 +58,7 @@ class TestTreeSitterInjection < Minitest::Test
     Textbringer::Face.clear_all
     Textbringer::CONFIG.clear
     Textbringer::TreeSitter::InjectionMaps.clear
+    Textbringer::TreeSitterAdapter::InjectedTreeCache.clear
     Textbringer::TreeSitter::NodeMaps.clear_custom_maps
 
     Textbringer::TreeSitterConfig.define_default_faces
@@ -726,5 +727,81 @@ class TestTreeSitterInjection < Minitest::Test
     assert_equal Textbringer::Face[:string], ctx.highlight_on[14]
     assert_equal true, ctx.highlight_off[17]
     (6...14).each { |pos| assert_nil ctx.highlight_on[pos] }
+  end
+
+  # Highlights each text as its own SQL heredoc and returns the number of
+  # parses. Every text is parsed into one :select_kw spanning all of it.
+  def parses_while_highlighting(texts, mode: @mode, language: :sql, prefix: "")
+    parses = 0
+    parser = Object.new
+    parser.define_singleton_method(:parse_string) do |_old_tree, text|
+      parses += 1
+      FakeTree.new(FakeNode.new(:select_kw, 0, text.bytesize))
+    end
+    mode.define_singleton_method(:get_injected_parser) { |_language| parser }
+    Textbringer::TreeSitter::InjectionMaps.register(:ruby, sql_injection_map(language: language))
+    Textbringer::TreeSitter::NodeMaps.register(language, { select_kw: :keyword })
+
+    source = prefix.dup
+    hosts = texts.map do |text|
+      content = content_node(source.bytesize, text)
+      source << text << "\n"
+      FakeNode.new(:heredoc_body, content.start_byte, content.end_byte, [content])
+    end
+    ctx = ctx_for(source)
+    mode.send(:highlight_injections, ctx, FakeNode.new(:program, 0, source.bytesize, hosts), source, 0)
+    hosts.each { |host| assert_equal Textbringer::Face[:keyword], ctx.highlight_on[host.start_byte] }
+    parses
+  end
+
+  def test_unchanged_injections_are_not_reparsed
+    texts = Array.new(50) { |i| "SELECT #{i}" }
+
+    assert_equal 50, parses_while_highlighting(texts)
+    assert_equal 0, parses_while_highlighting(texts)
+    texts[10] = "SELECT 'edited'"
+    assert_equal 1, parses_while_highlighting(texts)
+  end
+
+  def test_cached_tree_follows_moved_content_and_is_shared_between_modes
+    assert_equal 1, parses_while_highlighting(["SELECT 1", "SELECT 1"])
+    assert_equal 0, parses_while_highlighting(["SELECT 1"], mode: @test_mode_class.new, prefix: "# あ\n")
+  end
+
+  def test_cache_is_separated_by_language
+    assert_equal 1, parses_while_highlighting(["1"], language: :sql)
+    assert_equal 1, parses_while_highlighting(["1"], language: :json)
+  end
+
+  def test_cache_evicts_the_least_recently_used_tree
+    cache = Textbringer::TreeSitterAdapter::InjectedTreeCache
+    parses_while_highlighting(Array.new(cache::MAX_ENTRIES) { |i| "SELECT #{i}" })
+    assert_equal 0, parses_while_highlighting(["SELECT 0"])
+    parses_while_highlighting(["SELECT new"])
+
+    assert_equal cache::MAX_ENTRIES, cache.size
+    assert_equal 0, parses_while_highlighting(["SELECT 0"])
+    assert_equal 1, parses_while_highlighting(["SELECT 1"])
+  end
+
+  def test_cache_is_bounded_by_total_text_size
+    cache = Textbringer::TreeSitterAdapter::InjectedTreeCache
+    3.times { |i| cache.fetch(:sql, i.to_s * (cache::MAX_BYTES / 2)) { :tree } }
+    assert_equal 2, cache.size
+    cache.fetch(:sql, "x" * (cache::MAX_BYTES + 1)) { :tree }
+    assert_equal 1, cache.size
+  end
+
+  def test_failed_parse_is_retried
+    cache = Textbringer::TreeSitterAdapter::InjectedTreeCache
+    assert_nil cache.fetch(:sql, "SELECT") { nil }
+    assert_equal :tree, cache.fetch(:sql, "SELECT") { :tree }
+    assert_equal :tree, cache.fetch(:sql, "SELECT") { flunk "should be cached" }
+  end
+
+  def test_combined_ranges_are_part_of_the_cache_key
+    cache = Textbringer::TreeSitterAdapter::InjectedTreeCache
+    cache.fetch(:html, "abcd", [[0, 1]]) { :first }
+    assert_equal :second, cache.fetch(:html, "abcd", [[0, 2]]) { :second }
   end
 end
