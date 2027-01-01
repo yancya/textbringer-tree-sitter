@@ -164,11 +164,26 @@ SQL は入れ物をほとんど NodeMap に持たないので目立たない。
   - **原因:** 上流 `tree-sitter/tree-sitter-python` v0.25.0（2025-09-11、commit `29e3bc2` "refactor!: simplify exceptions"）で `except_group_clause`（および匿名トークン `except*`）が削除され、`except_clause`（`'except', optional('*'), ...`）に統合された。Faveod では `v4.11` まで `python = "0.23.6"`（ABI 14）、`v5.0`（2026-02-23、`176df8b`）以降 `v5.5` まで `python = "0.25.0"`（ABI 15）を同梱している。`except_group_clause` は #50（`34e1b5a`、2026-02-12）で `PYTHON_FEATURES[:property]` に一括追加されたコンテナノードだったが、(1) `ci.yml` に実パーサーが無い、(2) `sync-upstream.yml` は追加された葉ノードのみ検出し削除ノードを検出しない、(3) macOS ローカルに Faveod v4.11 時の旧キャッシュ（`0.23.6`）が残っていた、の 3 条件が重なり未検出のまま残っていた。
   - **修正方針と影響:** `lib/textbringer/tree_sitter/node_maps/python.rb` の `PYTHON_FEATURES[:property]` から `except_group_clause` を削除し、`test/textbringer/tree_sitter/test_node_maps.rb` に回帰テストを追加した。`except_group_clause` は親 `try_statement` と同じ `:property` のコンテナノードだったため、`visit_node` の重複抑止により旧パーサー（`0.23.6`）でも元から yield されておらず、`except* ValueError as e:` のハイライトシミュレーション（`painted_faces` 相当）は旧（`0.23.6`）・新（`0.25.0`）の双方で削除前後と完全一致する（なお `0.25.0` では `except` が `:keyword` トークンとして独立するため、`except*` の `except` にキーワード色が付く）。
   - **補足（他言語・範囲外）:** Faveod v5.5 の全 prebuilt パーサーで同梱 NodeMap を点検したところ、`NodeMapValidatorTest` 対象の 6 言語（`ruby` / `hcl` / `bash` / `python` / `javascript` / `embedded-template`）で無効ノードを持っていたのは `python` のみ（`html`・`json` も 0 件）。一方 `NodeMapValidatorTest` 対象外の言語（`c`, `c-sharp`, `cobol`, `groovy`, `haml`, `java`, `pascal`, `php`, `rust`）には別途既存の無効ノード定義が残っているため、今回の修正範囲からは外した。
-- **`markdown` パーサー導入時の seed 依存のテスト分離漏れ（#77 外の既存問題）。**
-  `MarkdownIntegrationTest` が登録した `:markdown` のカスタム NodeMap が後続テストに残留する（`teardown` が無く、`TestLanguageConfig#setup` も `NodeMaps.clear_custom_maps` を呼ばない）。
-  `MarkdownIntegrationTest` が `TestLanguageConfig` より先に実行される順序（例: `--seed 45046`）だと、`test_get_exits_with_failure_when_map_generation_fails` と `test_get_preserves_edited_node_map_until_explicit_regeneration` の 2 件が失敗する。
-- **Faveod v5.5 は `linux-arm64` 向け tarball を配布していない。**
-  配布対象は `linux-x64` と `macos-arm64` のみのため、Linux arm64 では `get-all` が 404 になる（ソースビルド系の `hcl` / `sql` / `markdown` はビルド成功）。
+- **Markdown のカスタム NodeMap が後続テストに残る問題（#77 外、本 PR で修正）。**
+  - `MarkdownIntegrationTest` と `PluginIntegrationTest` は各テストの開始時に登録を消す。各クラスの最後のテストが `:markdown` を登録し、次に登録を消す前に `TestLanguageConfig` が走ると、CLI の `get markdown` は `NodeMaps.available_languages` を見てマップ生成を省く。HOME を切り替えてもプロセス内の登録は残る。
+  - 修正前の `8789396` で `bundle exec rake test TESTOPTS='--seed=45046 -v'` を実行すると、macOS arm64 では最後の登録元は `PluginIntegrationTest`。生成失敗を模擬する `test_get_exits_with_failure_when_map_generation_fails` は終了値が 1 から 0 になり、`test_get_preserves_edited_node_map_until_explicit_regeneration` は未生成の `markdown.rb` を読んで `ENOENT` になる。
+  - パーサーなしでも次のコマンドで登録元ごとに再現できる。実行順は seed と読み込むテストに依存するため、`-v` で登録が先に走ることを確認する。
+
+    ```sh
+    for suite in markdown plugin; do
+      bundle exec ruby -Ilib:test -rtest_language_config -rtextbringer/test_${suite}_integration \
+        -e '' -- -v --seed=3 -n '/test_user_node_map_|test_get_exits_with_failure_when_map_generation_fails|test_get_preserves_edited/'
+    done
+    ```
+
+  - 両クラスの `teardown` で `NodeMaps.clear_custom_maps` を呼び、登録した側で片付ける。CLI と `TestLanguageConfig` は変更しない。macOS arm64（Ruby 4.0.10）で上記の各 3 件は修正前の 1 failure / 1 error から全件成功。実パーサーありの全件テストは seed 45046・1・3 で各 254 件成功、skip なし。空の HOME では seed 45046 で 254 件中 39 件 skip、失敗なし。Linux arm64 での修正後の再実行は未確認。
+- **Faveod は `linux-arm64` 向け tarball を配布していない（#77 外の既存問題 → 本 PR に修正案を反映）。**
+  - **現象:** Linux arm64 では `get-all` と `get ruby` などが `404 Not Found` の 1 行だけで失敗する。`gem install` も既定の 5 パーサーを入れられず、同じ 404 を出して成功扱いで終わる。次に何をすればよいかは出ない。
+  - **原因:** Faveod の `cd.yml` はビルド対象を `linux-x64` と `macos-arm64` の 2 つに固定している。リリースの添付物は `v4.9`・`v4.11`・`v5.0`・`v5.5`・`v5.6` のどれも同じ 2 つで、`linux-arm64` は過去にも出ていない。`Platform.faveod_platform` は `macos-x64` も返すが、これも配布されていないので Intel Mac でも同じ 404 になる。上流に arm64 を求める issue や PR は無い。
+  - **ソースからは作れる。** Faveod は各リリースに `parsers.toml`（ビルドに使う `tsdl` の設定）を添付していて、16 言語それぞれのリポジトリと ref が書いてある。`bash = "0.23.3"` の形は `tree-sitter/tree-sitter-bash` のタグ `v0.23.3`、`{ from = ..., ref = ... }` の形はそのリポジトリのコミットを指す。16 言語とも `src/parser.c` がコミット済みで、スキャナは C だけである。`php` だけ文法が `php/` の下にある。つまり `hcl` などと同じ `cc -shared` でビルドできる。
+  - **修正案:** prebuilt の無いプラットフォームでは tarball を取りに行かず、`parsers.toml` を読んで同じ ref からビルドする（`get <lang>` と `get-all`）。`FAVEOD_VERSION` に対応する `parsers.toml` を実行時に取るので、バージョンを上げても ref の表を手で直す必要は無い。`gem install`（`extconf.rb`）はビルドせず、`get-all` を案内して終わる。`doctor` はプラットフォームの行に prebuilt が無いことを 1 行足す。prebuilt のあるプラットフォームの動きは変えていない。
+  - **採らなかった案:** (1) 案内だけ出して手作業に任せる。利用者は 16 個のリポジトリと ref を自分で調べることになる。(2) `tsdl` を入れさせる。`tsdl` は `linux-arm64` のバイナリを配っているが、依存が 1 つ増え、出力ファイル名（`libtree-sitter-c-sharp`）がエディタの読む名前（`csharp`）と合わない。(3) このリポジトリで arm64 の tarball を作って配る。配布物の管理が増える。(4) ref の表を gem に持つ。`bump_faveod_version.sh` の書き換え対象が増える。
+  - **残る違い:** ソースからビルドしたパーサーは Faveod の tarball とバイト単位では一致しない（`tsdl` は `tree-sitter` 0.26.5 で生成し直している可能性がある）。文法のソースは同じ ref である。タグで指定された 10 言語は、タグが動かされると中身が変わる。`parsers.toml` 自体は既存の `checksums.json`（初回記録、以後照合）で守られる。
 - **`txtb` の確認が手作業になっている。**
   今回は [75-verify/pty_txtb.rb](75-verify/pty_txtb.rb) を使い回して確認できた。
   リリース前のスモーク（#110 のチェックリスト 6）にそのまま使える。
@@ -191,7 +206,7 @@ SQL は入れ物をほとんど NodeMap に持たないので目立たない。
 1. **heredoc の注入を葉だけの走査にそろえ、閉じ tag の色を保つ**（B1 と B2）。
    同じ箇所の修正で両方直る見込みがある。3.2.x で出せる大きさである。
 2. **CI に ruby / sql / html / json / embedded-template のパーサーを入れる**（C）。
-   1 の修正を CI で守るために先にやる価値がある。なお `python` や `markdown` まで CI で有効化する場合は、`PYTHON` NodeMap の `except_group_clause` は本 PR で修正案を反映済みのため、残る `MarkdownIntegrationTest` / `TestLanguageConfig` のテスト分離漏れを併せて直す必要がある。
+   1 の修正を CI で守るために先にやる価値がある。実パーサー検証で見つかった Python の廃止ノードと Markdown のテスト分離漏れは本 PR に修正案を反映した。
 3. **非 HTML の ERB を拡張子から解決する**（D）。
    `resolve_injection_language` にバッファを渡す変更が要るので、単独の issue にする。
 
@@ -213,7 +228,13 @@ B3 と、D の残りは #72 のロードマップに 1 行ずつ足せば足り�
   - クリーン環境での `gem build` → `gem install`（`extconf.rb` によるデフォルト 5 パーサー自動取得 + `get html` / `get embedded-template` / `get sql`、チェックサム検証と同梱 NodeMap 適用を確認）のうえ、本物の `txtb`（Textbringer 28）を pty で起動し、`heredoc.rb`・`plain.rb`・`index.html.erb` および `CONFIG[:tree_sitter_injection] = false` の端末出力色が macOS と一致することを確認。
 - **Linux arm64（Debian 13、Ruby 3.4.13）:**
   - Faveod v5.5 に `linux-arm64` 向け tarball が無いため `get-all` は 404。ソースビルド系の `hcl` / `sql` / `markdown` はビルド成功。
-  - `markdown` パーサー導入状態での `bundle exec rake test`（`--seed 45046`）で、`MarkdownIntegrationTest` → `TestLanguageConfig` のカスタム NodeMap 残留による 2 件失敗を検出。
+  - `markdown` パーサー導入状態での `bundle exec rake test`（`--seed 45046`）で、カスタム NodeMap が残り、`TestLanguageConfig` の 2 件が失敗した（修正前）。
+- **prebuilt の無いプラットフォーム向けのソースビルド（macOS arm64 上でプラットフォーム名だけ `linux-arm64` に偽装、Ruby 4.0.10）:**
+  - 修正前の 404 は、配布物の一覧（`gh api repos/Faveod/tree-sitter-parsers/releases/tags/v5.5`）に `linux-arm64` と `macos-x64` が無いことで確認した。
+  - `get-all`: 実際の上流リポジトリから 16 言語すべてをビルドして成功（約 23 秒、終了コード 0）。
+  - `doctor --strict`: 16 言語すべてが読み込めて `Result: OK`。ABI は 14 が 11 言語、15 が 5 言語（`c-sharp` / `javascript` / `php` / `python` / `ruby`）で、Faveod の tarball と同じく読める。
+  - ソースビルドした 16 個を実パーサーとして `bundle exec rake test`: 276 runs, 1611 assertions, 0 failures, 0 errors, 18 skips（skip は入れていない `hcl` / `sql` / `markdown` の分）。
+  - 追加したテスト `test/test_faveod_source_fallback.rb` 22 件は、ローカルの git リポジトリを文法リポジトリに見立てて、ネットワークなしで取得からビルドまでを通す。`extconf.rb` は別プロセスで起動して確かめる。
 - 本物の `txtb`（Textbringer 28）を pty で起動し、端末に出た色を読んだ。
   checkout から gem を作り、作業用のディレクトリだけに入れて使った。
   - `heredoc.rb`: SQL のキーワードと識別子に色が付き、`#{id}` は Ruby の色のまま。未知の tag `EOS` は全体が文字列の色。
@@ -227,7 +248,8 @@ B3 と、D の残りは #72 のロードマップに 1 行ずつ足せば足り�
 確認していないこと:
 
 - 公開後の gem を RubyGems からクリーンな環境に入れた場合の動作（#110 のチェックリスト 6。checkout からビルドした `.gem` のクリーン `gem install` は Linux x64 で確認済み）。
-- Linux arm64 での全件実パーサー検証（Faveod v5.5 に `linux-arm64` 向け prebuilt が無いため）。
+- Linux arm64 の実機でのソースビルドと全件実パーサー検証。今回はコンテナ実行環境が動いておらず、プラットフォーム名を偽装した macOS arm64 で代えた。ビルドに使うのは `git` と `cc -shared -fPIC` だけで、同じコマンドが Linux arm64 で `hcl` / `sql` / `markdown` をビルドできることは確認済みである。
+- Intel Mac（`macos-x64`）での動作。同じ経路を通るが、実機では試していない。
 - 起票案 1 の修正が実際に 1 か所で済むか。見込みであり、試していない。
 
 ## 再現の手順
