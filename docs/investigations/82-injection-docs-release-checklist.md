@@ -1,31 +1,34 @@
 # #82 Injection S5: ドキュメントとリリース手順チェックリスト（下書き）
 
 - 対象: [#82](https://github.com/yancya/textbringer-tree-sitter/issues/82)（親 issue [#77](https://github.com/yancya/textbringer-tree-sitter/issues/77)）
-- 確認日: 2026-12-31
-- 比較した版: タグ `v3.1.0`（`e9440f2`）、`main`（`c6b80ae`）、[PR #107](https://github.com/yancya/textbringer-tree-sitter/pull/107)（S4）
+- 確認日: 2027-01-01（初版は 2026-12-31、`main` が `c6b80ae` の時点）
+- 比較した版: タグ `v3.1.0`（`e9440f2`）、`main`（`f41148b`、`version.rb` は 3.2.0）
 - 性質: ドキュメントの追加と、リリース手順の下書き。バージョン bump、タグ、gem push、GitHub Release の編集はしていない。
 
 ## 結論
 
+S1〜S4 は `main` に入り、`version.rb` も 3.2.0 に上がっている。
+#82 で残っている作業は、この PR のマージと、タグ `v3.2.0` を打ってからの手順（下のチェックリストの 4 以降）だけである。
+
 #82 の題にある v2.1.0 は、もう出せない番号である。
 3.0.0 と 3.1.0 が公開済みで、言語注入のうち S1 と S2（Ruby heredoc）は 3.1.0 に入っている。
-残りの S3（ERB）と S4（キャッシュ）を **v3.2.0** として出すのがよい。
 
 利用者向けの説明は [docs/language-injection.md](../language-injection.md) にまとめ、README の節からリンクした。
 記述は実パーサーでの実測と照合してある（後述）。
 
 ## 現行のリリース済みバージョンとの整合
 
-| 項目 | #82 の記述 | 実際（2026-12-31） |
+| 項目 | #82 の記述 | 実際（2027-01-01） |
 | --- | --- | --- |
-| 次のバージョン | 2.1.0 | RubyGems の最新は 3.1.0。`version.rb` も `3.1.0` |
+| 次のバージョン | 2.1.0 | RubyGems の最新は 3.1.0。`version.rb` は #109 で `3.2.0` に上げ済み。タグ `v3.2.0` は無い |
 | 基準にする前回リリース | v2.0.0 | v3.1.0 |
 | S1 エンジン（#78） | 未リリース | 3.1.0 で公開済み |
 | S2 heredoc（#79） | 未リリース | 3.1.0 で公開済み |
-| S3 ERB（#80） | 未リリース | `main` にマージ済み、未リリース |
-| S4 キャッシュ（#81） | マージ済みが前提 | 未マージ。PR #107 が open（CI は 3 ジョブとも成功）。旧 PR #91 も open |
+| S3 ERB（#80） | 未リリース | #106 で `main` にマージ済み、未リリース |
+| S4 キャッシュ（#81） | マージ済みが前提 | #107 で `main` にマージ済み、未リリース。旧 PR #91 は close 済み |
 | `doctor`（#74） | リリースノートに含める | 3.1.0 で公開済み。次のノートには不要 |
 | README の注入の節 | 新規に書く | 3.1.0 で追加済み。ERB の段落は `main` で追記済み |
+| `ci.yml` が green | 前提 | `main`（`f41148b`）で成功 |
 | 日次の `compatibility-check.yml` が green | 前提 | ワークフローが `disabled_inactivity` で停止中。最後の実行は 2026-10-05 |
 
 RubyGems の公開履歴は 2.0.0（2026-03-12）、3.0.0（2026-12-12）、3.1.0（2026-12-31）。
@@ -33,8 +36,12 @@ RubyGems の公開履歴は 2.0.0（2026-03-12）、3.0.0（2026-12-12）、3.1.
 
 ### v3.1.0 以降に `main` へ入った未リリースの変更
 
-- ERB のハイライト（S3）。`embedded-template` の NodeMap と InjectionMap、`erb` / `embedded_template` の別名、`.erb` 用モードの自動生成。
-- C シンボル名がファイル名と違う文法の読み込み修正。`embedded-template`、`csharp`、`cobol` が対象で、CLI の `doctor` と `generate-map` にも効く。
+- ERB のハイライト（S3、#106）。`embedded-template` の NodeMap と InjectionMap、`erb` / `embedded_template` の別名、`.erb` 用モードの自動生成。
+- 埋め込みコードの木のキャッシュ（S4、#107）。直近 64 件、本文の合計 4 MiB まで。設定項目は無い。
+- C シンボル名がファイル名と違う文法の読み込み修正（#106）。`embedded-template`、`csharp`、`cobol` が対象で、CLI の `doctor` と `generate-map` にも効く。
+- `get` が、同梱の NodeMap を持つ言語には NodeMap を生成しなくなった（#111）。判定を固定の一覧から同梱 NodeMap の一覧に変えた。
+  3.1.0 との違いが出るのは `embedded-template` だけである。3.1.0 ではこのパーサーを読み込めず NodeMap も生成できなかったので、公開済みの挙動の修正にはあたらない。リリースノートでは ERB の項目に含め、Fixes には立てない。
+- NodeMap 更新の自動化（#108）。開発側の仕組みで、利用者に見える変化は無い。
 - 依存の変更はない。Faveod は v5.5 のまま、`ruby_tree_sitter` は `~> 2.0` のまま。
 
 ### バージョン番号の選択肢
@@ -47,8 +54,11 @@ RubyGems の公開履歴は 2.0.0（2026-03-12）、3.0.0（2026-12-12）、3.1.
 
 ## 判断が必要な点
 
-1. **次のバージョンを v3.2.0 にするか。** 推奨は v3.2.0。採用するなら #82 と #77 の題と本文の `v2.1.0` を書き換える。
-2. **S4（PR #107）を待つか。** 推奨は #107 をマージしてから出す。ERB は描画のたびに HTML と Ruby を解析し直すので、キャッシュと同時に出すほうが体感がよい。#107 が長引くなら ERB だけで v3.2.0、S4 は v3.2.1 でもよい。旧 PR #91 は #107 が置き換えるので close する。
+初版で挙げた「次のバージョン」と「S4 を待つか」は決着した。
+#109 が `version.rb` を 3.2.0 に上げ、#107 がマージされ、#91 は close されている。
+
+1. **#82 と #77 の `v2.1.0` を 3.2.0 に書き換えるか。** 推奨は書き換える。題と本文、受け入れ条件の `gem install ... -v 2.1.0` が対象である。issue の編集はしていない。
+2. **heredoc の見た目の不具合 2 件を 3.2.0 の前に直すか。** 推奨は 3.2.0 を止めず、3.2.x で直す。どちらも 3.1.0 で公開済みの挙動で、3.2.0 で悪くなるものではない。ガイドには「Known issues」として書いた（閉じ tag の色抜け、heredoc の中の HTML と JSON の粗さ）。
 3. **`compatibility-check.yml` を再開するか。** 推奨は再開。`gh workflow enable compatibility-check.yml` のあと `gh workflow run compatibility-check.yml` で一度流す。`update-ruby-versions.yml` も同じ理由で止まっている。
 4. **gemspec の `changelog_uri`。** 存在しない `CHANGELOG.md` を指している。推奨は GitHub Releases の URL に差し替える。リリースとは独立の小さな修正なので、この PR には含めていない。
 
@@ -60,26 +70,25 @@ RubyGems の公開履歴は 2.0.0（2026-03-12）、3.0.0（2026-12-12）、3.1.
 
 - [ ] `git fetch --tags origin` を実行する。ローカルにタグが無いと差分の基準を誤る（この作業中、`v3.1.0` がローカルに無かった）
 - [ ] RubyGems の最新版が 3.1.0 のままか確認する: `gem search -r -e textbringer-tree-sitter`
-- [ ] PR #107（S4）をマージし、#81 が close されたことを確認する
-- [ ] PR #91 を close する
-- [ ] `main` の CI（Ruby 3.3 / 3.4 / 4.0）が green
+- [x] PR #107（S4）がマージされ、#81 が close されている（2026-12-31）
+- [x] PR #91 が close されている
+- [ ] `main` の CI（Ruby 3.3 / 3.4 / 4.0）が green。`f41148b` では成功している。この PR のマージ後にもう一度見る
 - [ ] `compatibility-check.yml` を再開して green を確認する
-- [ ] 実パーサーを入れた環境で `bundle exec rake test` が skip 0 で通る。CI は SQL や HTML のパーサーを入れないので、統合テストは skip される
+- [ ] 実パーサーを入れた環境で `bundle exec rake test` が skip 0 で通る。CI は SQL や HTML のパーサーを入れないので、統合テストは skip される。2027-01-01 の時点では、`main` にこの PR を載せた状態で 261 runs、skip 0 だった
 
 ### 2. ドキュメント
 
-- [ ] [docs/language-injection.md](../language-injection.md) の冒頭の表で、ERB を `3.2.0` に書き換える
-- [ ] S4 で利用者に見える変化が増えていないか確認する。#107 の時点では設定項目は無く、上限（64 件、4 MiB）は定数
+- [x] [docs/language-injection.md](../language-injection.md) の冒頭の表で、ERB を `3.2.0` にする。`version.rb` が 3.2.0 になったので、この PR で書き換えた。別の番号で出す場合は、ガイドの `3.2.0`（2 か所）も直す
+- [x] S4 で利用者に見える変化を確認する。設定項目は無く、上限（64 件、4 MiB）は定数。ガイドに「Caching」の節を足した
 - [ ] README の「Language Injection」節とガイドが食い違っていないか読み直す
 
 ### 3. バージョン bump
 
-- [ ] `lib/textbringer/tree_sitter/version.rb` を `3.2.0` にする。`Gemfile.lock` は追跡対象外なので変更不要
-- [ ] bump だけの PR を作り、CI green でマージする
+- [x] `lib/textbringer/tree_sitter/version.rb` を `3.2.0` にする（#109 でマージ済み）。`Gemfile.lock` は追跡対象外なので変更不要
 
 ### 4. タグとリリース
 
-- [ ] `main` を pull し、先頭が bump のマージコミットであることを確認する
+- [ ] `main` を pull し、`version.rb` が `3.2.0` で、この PR のガイドが入っていることを確認する。bump のあとに #111 とこの PR が載るので、先頭は bump のコミットではない
 - [ ] `git tag v3.2.0 && git push origin v3.2.0`
 - [ ] `release.yml` が green。gem push は Trusted Publisher 経由で Actions が行う。手で `gem push` しない
 - [ ] RubyGems に 3.2.0 が出ている
@@ -92,10 +101,12 @@ RubyGems の公開履歴は 2.0.0（2026-03-12）、3.0.0（2026-12-12）、3.1.
 ### 6. クリーン環境でのスモークテスト
 
 `HOME` と `GEM_HOME` を空のディレクトリに向けると、手元の `~/.textbringer` を汚さずに試せる。
+画面の色は [75-verify/pty_txtb.rb](75-verify/pty_txtb.rb) で読める。`txtb` を pty で起動し、端末に出た色番号と文字列の組を出力する。
 
 - [ ] `gem install textbringer-tree-sitter -v 3.2.0` が通り、既定の 5 パーサーが入る
 - [ ] `textbringer-tree-sitter get sql` のあと、`.rb` の `<<~SQL` の中が SQL として色付く
 - [ ] `textbringer-tree-sitter get embedded-template` と `get html` のあと、`.erb` が色付く
+- [ ] `get embedded-template` が `Using default node_map` と表示し、`~/.textbringer/tree_sitter/node_maps/` にファイルを作らない（#111）
 - [ ] `textbringer-tree-sitter doctor --strict` が 0 で終わる
 
 ### 7. 後片付け
@@ -105,13 +116,13 @@ RubyGems の公開履歴は 2.0.0（2026-03-12）、3.0.0（2026-12-12）、3.1.
 
 ## リリースノートの下書き（v3.2.0）
 
-S4 を含める前提。#107 を待たない場合は 2 項目めを削る。
+`main`（`f41148b`）の内容に合わせてある。
 
 ```markdown
 ## Highlights
 
 - **ERB highlighting.** `.erb` files are highlighted as Ruby inside the tags and HTML outside them. Control flow that spans several tags (`<% if %>` ... `<% else %>` ... `<% end %>`) and HTML tags split by `<%= %>` are read as a whole. Install the parsers with `textbringer-tree-sitter get embedded-template` and `textbringer-tree-sitter get html`.
-- **Faster redisplay of embedded code.** Parsed trees of heredocs and ERB regions are cached, so unchanged regions are no longer parsed again on every redisplay.
+- **Embedded code is no longer parsed again on every redisplay.** Parsed trees of heredocs and ERB regions are cached and reused while their text does not change.
 
 ## Fixes
 
@@ -119,14 +130,16 @@ S4 を含める前提。#107 を待たない場合は 2 項目めを削る。
 
 ## Documentation
 
-- New guide: [Language injection](https://github.com/yancya/textbringer-tree-sitter/blob/main/docs/language-injection.md). It covers the recognized heredoc tags, ERB, custom rules, limits and troubleshooting.
+- New guide: [Language injection](https://github.com/yancya/textbringer-tree-sitter/blob/main/docs/language-injection.md). It covers the recognized heredoc tags, ERB, custom rules, limits, known issues and troubleshooting.
 
 [Full changelog](https://github.com/yancya/textbringer-tree-sitter/compare/v3.1.0...v3.2.0)
 ```
 
 ## ドキュメントと実際の挙動の照合
 
-`main`（`c6b80ae`）に対し、macOS arm64 で実パーサー（ruby、sql、html、json、javascript、embedded-template）を使って確認した。
+初版は `main`（`c6b80ae`）に対して確認した。
+2027-01-01 に `main`（`f41148b`）を取り込み、同じ環境で全テストを流し直した（261 runs、0 failures、0 skips）。
+環境は macOS arm64 と実パーサー（ruby、sql、html、json、javascript、embedded-template）である。
 
 | ガイドの記述 | 確認方法 | 結果 |
 | --- | --- | --- |
@@ -146,6 +159,11 @@ S4 を含める前提。#107 を待たない場合は 2 項目めを削る。
 | 注入は 1 段だけ。ERB の中の `<<~SQL` は SQL にならない | 新規テスト | 一致 |
 | パーサーの追加後は再起動が要る | コード（`get_injected_parser` が `nil` も保持する） | 一致 |
 | デバッグログに `injected parser unavailable` が出る | 既存テスト | 一致 |
+| ERB のタグの外は、YAML のテンプレートでも HTML として読む | 新規テスト（2027-01-01） | 一致。`host:` も `5432` も HTML の地の文の色（文字列の色）になる |
+| heredoc の閉じ tag は、式展開で終わらないと無色になる | 実測（2027-01-01） | 一致。`... id = 1` のあとの `SQL` は無色、`... FROM #{t}` のあとの `SQL` は文字列の色 |
+| heredoc の中の HTML は `<p class=` が 1 色になり、属性に式展開があるとタグ名の色が付かない | 実測（2027-01-01） | 一致。同じ HTML を ERB に書くと `p` と `class` だけに色が付く |
+| heredoc の中の JSON は `{` がキーの色になる | 実測（2027-01-01） | 一致 |
+| 埋め込みコードの木は 64 件、4 MiB まで保持する | コード（`InjectedTreeCache`）と既存の `test_tree_sitter_injection.rb` | 一致 |
 
 新規テストは `test/textbringer/test_injection_docs_examples.rb` にある。
 README の既存の記述に、実際の挙動と食い違う箇所は見つからなかった。
@@ -154,4 +172,5 @@ README の既存の記述に、実際の挙動と食い違う箇所は見つか�
 
 - 実際の Textbringer の画面での見た目。テストは `Window#redisplay` と同じ順で on/off を再生した結果を見ている。
 - Linux と、公開後の gem をクリーン環境に入れた場合の動作。チェックリストの 6 で行う。
-- S4（PR #107）マージ後の挙動。ガイドに S4 固有の記述は無い。
+- キャッシュで描画がどれだけ速くなるか。#107 の計測では 50 件の heredoc で 7.1 ms → 5.7 ms で、残りは木を歩いて塗る時間だった。ここでは測り直していないので、ガイドとリリースノートには速さの主張を書いていない。
+- 「Known issues」の 2 件を縛るテストは足していない。直す対象の挙動なので、固定しないでおく。

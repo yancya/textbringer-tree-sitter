@@ -90,6 +90,16 @@ class InjectionDocsExamplesTest < Minitest::Test
     assert_equal :string, painted(:"embedded-template", source)[source.index("SELECT")]
   end
 
+  def test_erb_reads_the_text_outside_the_tags_as_html_even_in_a_yaml_template
+    need :"embedded-template", :html, :ruby
+    source = "host: <%= ENV['H'] %>\nport: 5432\n"
+    faces = painted(:"embedded-template", source)
+
+    assert_equal :string, faces[source.index("host")]
+    assert_equal :string, faces[source.index("5432")]
+    assert_equal :constant, faces[source.index("ENV")]
+  end
+
   def test_erb_keeps_delimiters_and_comments_when_injection_is_off
     need :"embedded-template", :html, :ruby
     Textbringer::CONFIG[:tree_sitter_injection] = false

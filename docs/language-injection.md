@@ -8,7 +8,7 @@ It is on by default. Nothing needs to be configured beyond installing the parser
 | Feature | Available since |
 | --- | --- |
 | Ruby heredocs | 3.1.0 |
-| ERB | not released yet (on `main`) |
+| ERB | 3.2.0 |
 
 ## Ruby heredocs
 
@@ -69,6 +69,7 @@ textbringer-tree-sitter get html
 - `<%# ... %>` is a comment.
 - `<%graphql ... %>` is not highlighted as Ruby.
 - Without the `html` parser, the Ruby parts are still highlighted.
+- The text outside the tags is always read as HTML. See [Limits](#limits).
 
 ## Turning it off
 
@@ -142,6 +143,23 @@ language's `node-types.json` or its playground, as in the README's
 - Injection is one level deep. A SQL heredoc inside an ERB tag is highlighted as a Ruby string.
 - `content` matches direct children of the host node only.
 - The embedded language needs a node map. A parser alone is not enough.
+- In ERB, the text outside the tags is always read as HTML, whatever the file name.
+  In `database.yml.erb`, the YAML is not highlighted as YAML.
+
+## Known issues
+
+Both have been present since 3.1.0.
+
+- The closing tag of a heredoc loses the string color when the heredoc does not end with `#{...}`.
+  The opening tag keeps it.
+- HTML and JSON in a heredoc are colored more coarsely than in their own files.
+  `<p class=` gets one color as a whole, and a tag whose attribute contains `#{...}` loses the color
+  of its tag name and attribute name. In JSON, the opening `{` takes the color of the keys. SQL is not affected.
+
+## Caching
+
+Since 3.2.0, parsed embedded code is kept and reused while its text does not change.
+There is nothing to configure. The 64 most recently used pieces of embedded code are kept, up to 4 MiB of text in total.
 
 ## Troubleshooting
 
