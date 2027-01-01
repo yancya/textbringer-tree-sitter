@@ -1,9 +1,9 @@
 # #77 Language injection: 全体の整合と残ギャップ
 
 - 対象: [#77](https://github.com/yancya/textbringer-tree-sitter/issues/77) と、その子 issue #78〜#82
-- 確認日: 2026-12-31（Linux 実パーサー検証を 2027-01-01 に追記）
+- 確認日: 2026-12-31（Linux 実パーサー検証および Python NodeMap `except_group_clause` 不整合の調査・修正案を 2027-01-01 に追記）
 - 比較した版: `main`（`f41148b`、`version.rb` は 3.2.0）、タグ `v3.1.0`、[PR #110](https://github.com/yancya/textbringer-tree-sitter/pull/110)（`61d67de`）
-- 性質: 照合の記録。挙動を変える変更は含まない。issue の起票、タグ、リリースはしていない。
+- 性質: 照合の記録とテスト補強、および Linux 検証で見つかった `PYTHON` NodeMap の廃止ノード削除（ハイライト挙動の変化なし）。issue の起票、タグ、リリースはしていない。
 
 検証に使ったスクリプトと入力は [77-verify/](77-verify/) にある。
 
@@ -159,9 +159,11 @@ SQL は入れ物をほとんど NodeMap に持たないので目立たない。
   `ci.yml` は `bundle exec rake test` だけを実行するので、heredoc と ERB の結合テストは CI では全部 skip になる。
   注入の回帰のうち CI が拾えるのは、偽パーサーで書いた部分だけである。
   手順は `CI_PARSER_SETUP.md` にあるが、`ci.yml` には入っていない。
-- **Faveod v5.5 の `tree-sitter-python`（0.25.0）と `PYTHON` NodeMap の不整合（#77 外の既存問題）。**
-  Linux x64 で Faveod v5.5 を新規取得して全件テストを走らせたところ、`NodeMapValidatorTest#test_python_node_map_validity` が `except_group_clause` 不在で 1 件失敗した。
-  macOS 側は旧 Faveod（v4.11/v5.0）のキャッシュ済みパーサーが残っていたため表面化していなかった。
+- **Faveod v5.5 の `tree-sitter-python`（0.25.0）と `PYTHON` NodeMap の不整合（#77 外の既存問題 → 本 PR に修正案を反映）。**
+  - **現象:** Linux x64（および macOS arm64 クリーン取得）で Faveod v5.5 を取得して全件テストを走らせると、`NodeMapValidatorTest#test_python_node_map_validity` が `except_group_clause` 不在で 1 件失敗していた。
+  - **原因:** 上流 `tree-sitter/tree-sitter-python` v0.25.0（2025-09-11、commit `29e3bc2` "refactor!: simplify exceptions"）で `except_group_clause`（および匿名トークン `except*`）が削除され、`except_clause`（`'except', optional('*'), ...`）に統合された。Faveod では `v4.11` まで `python = "0.23.6"`（ABI 14）、`v5.0`（2026-02-23、`176df8b`）以降 `v5.5` まで `python = "0.25.0"`（ABI 15）を同梱している。`except_group_clause` は #50（`34e1b5a`、2026-02-12）で `PYTHON_FEATURES[:property]` に一括追加されたコンテナノードだったが、(1) `ci.yml` に実パーサーが無い、(2) `sync-upstream.yml` は追加された葉ノードのみ検出し削除ノードを検出しない、(3) macOS ローカルに Faveod v4.11 時の旧キャッシュ（`0.23.6`）が残っていた、の 3 条件が重なり未検出のまま残っていた。
+  - **修正方針と影響:** `lib/textbringer/tree_sitter/node_maps/python.rb` の `PYTHON_FEATURES[:property]` から `except_group_clause` を削除し、`test/textbringer/tree_sitter/test_node_maps.rb` に回帰テストを追加した。`except_group_clause` は親 `try_statement` と同じ `:property` のコンテナノードだったため、`visit_node` の重複抑止により旧パーサー（`0.23.6`）でも元から yield されておらず、`except* ValueError as e:` のハイライトシミュレーション（`painted_faces` 相当）は旧（`0.23.6`）・新（`0.25.0`）の双方で削除前後と完全一致する（なお `0.25.0` では `except` が `:keyword` トークンとして独立するため、`except*` の `except` にキーワード色が付く）。
+  - **補足（他言語・範囲外）:** Faveod v5.5 の全 prebuilt パーサーで同梱 NodeMap を点検したところ、`NodeMapValidatorTest` 対象の 6 言語（`ruby` / `hcl` / `bash` / `python` / `javascript` / `embedded-template`）で無効ノードを持っていたのは `python` のみ（`html`・`json` も 0 件）。一方 `NodeMapValidatorTest` 対象外の言語（`c`, `c-sharp`, `cobol`, `groovy`, `haml`, `java`, `pascal`, `php`, `rust`）には別途既存の無効ノード定義が残っているため、今回の修正範囲からは外した。
 - **`markdown` パーサー導入時の seed 依存のテスト分離漏れ（#77 外の既存問題）。**
   `MarkdownIntegrationTest` が登録した `:markdown` のカスタム NodeMap が後続テストに残留する（`teardown` が無く、`TestLanguageConfig#setup` も `NodeMaps.clear_custom_maps` を呼ばない）。
   `MarkdownIntegrationTest` が `TestLanguageConfig` より先に実行される順序（例: `--seed 45046`）だと、`test_get_exits_with_failure_when_map_generation_fails` と `test_get_preserves_edited_node_map_until_explicit_regeneration` の 2 件が失敗する。
@@ -189,7 +191,7 @@ SQL は入れ物をほとんど NodeMap に持たないので目立たない。
 1. **heredoc の注入を葉だけの走査にそろえ、閉じ tag の色を保つ**（B1 と B2）。
    同じ箇所の修正で両方直る見込みがある。3.2.x で出せる大きさである。
 2. **CI に ruby / sql / html / json / embedded-template のパーサーを入れる**（C）。
-   1 の修正を CI で守るために先にやる価値がある。なお `python` や `markdown` まで CI で有効化する場合は、上記の `PYTHON` NodeMap（`except_group_clause`）と `MarkdownIntegrationTest` / `TestLanguageConfig` のテスト分離漏れも併せて直す必要がある。
+   1 の修正を CI で守るために先にやる価値がある。なお `python` や `markdown` まで CI で有効化する場合は、`PYTHON` NodeMap の `except_group_clause` は本 PR で修正案を反映済みのため、残る `MarkdownIntegrationTest` / `TestLanguageConfig` のテスト分離漏れを併せて直す必要がある。
 3. **非 HTML の ERB を拡張子から解決する**（D）。
    `resolve_injection_language` にバッファを渡す変更が要るので、単独の issue にする。
 
@@ -197,7 +199,12 @@ B3 と、D の残りは #72 のロードマップに 1 行ずつ足せば足り�
 
 ## 検証したこと
 
-- `bundle exec rake test`（`main` + この PR、macOS arm64、Ruby 4.0.10、実パーサーあり）: 253 runs, 1549 assertions, 0 failures, 0 skips。
+- **`PYTHON` NodeMap 修正後のテスト（macOS arm64、Ruby 4.0.10）:**
+  - Faveod v5.5 `macos-arm64` 新規取得パーサー（`tree-sitter-python` 0.25.0 / ABI 15 + `hcl` / `sql` / `markdown`）: `bundle exec rake test` 254 runs, 1552 assertions, 0 failures, 0 errors, 0 skips（`NodeMapValidatorTest` 単体も 10 runs, 40 assertions, 0 failures）。修正前は同じ環境で `test_python_node_map_validity` が `except_group_clause` 不在で 1 件失敗することを再現済み。
+  - 旧キャッシュ済みパーサー（`tree-sitter-python` 0.23.6 / ABI 14）: `bundle exec rake test`（`--seed=1`）254 runs, 1552 assertions, 0 failures, 0 errors, 0 skips（`test_node_maps.rb` 39 runs, 349 assertions / `test_node_map_validator.rb` 10 runs, 40 assertions）。
+  - パーサーなし（空 `HOME`、CI 相当）: `bundle exec rake test` 254 runs, 1327 assertions, 0 failures, 0 errors, 39 skips。
+  - `except* ValueError as e:` のハイライト出力シミュレーション: 旧（`0.23.6`）・新（`0.25.0`）双方で `except_group_clause` 削除前後のバイト単位の face 割り当てが完全一致。
+- `bundle exec rake test`（`main` + 修正前の本 PR、macOS arm64、Ruby 4.0.10、旧キャッシュ実パーサーあり）: 253 runs, 1549 assertions, 0 failures, 0 skips。
 - **Linux x64（Debian 13、Ruby 3.4.13、Faveod v5.5 `linux-x64` + `hcl` / `sql` / `markdown` ソースビルド）:**
   - `exe/textbringer-tree-sitter get-all` と `get hcl` / `get sql` / `get markdown` が成功し、`doctor` は `Result: OK`。
   - Language injection 関連テスト（`test_tree_sitter_injection.rb`・`test_heredoc_injection_integration.rb`・`test_erb_injection_integration.rb`）: 43 runs, 466 assertions, 0 failures, 0 errors, 0 skips。
