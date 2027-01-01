@@ -3,8 +3,11 @@
 require "minitest/autorun"
 require "open3"
 require "rbconfig"
+require_relative "support/unbundled_env"
 
 class TestCLIExecution < Minitest::Test
+  include UnbundledEnv
+
   def test_help_via_bundle_exec
     out, err, status = Open3.capture3("bundle", "exec", "textbringer-tree-sitter", "help")
     assert status.success?, "CLI should exit successfully, stderr: #{err}"
@@ -29,9 +32,11 @@ class TestCLIExecution < Minitest::Test
   # NoMethodError as soon as they required tree_sitter.
   def test_cli_loads_pathname_without_bundler
     exe = File.expand_path("../exe/textbringer-tree-sitter", __dir__)
-    env = { "RUBYOPT" => nil, "BUNDLER_SETUP" => nil, "BUNDLE_GEMFILE" => nil }
-    out, status = Open3.capture2e(env, RbConfig.ruby, "-e", "load ARGV[0]; print defined?(Pathname).inspect", exe)
+    out, status = Open3.capture2e(
+      unbundled_env,
+      RbConfig.ruby, "-e", "load ARGV[0]; print [defined?(Bundler), defined?(Pathname)].inspect", exe
+    )
     assert status.success?, out
-    assert_equal '"constant"', out
+    assert_equal '[nil, "constant"]', out
   end
 end

@@ -7,6 +7,7 @@ require "open3"
 require "rbconfig"
 require "stringio"
 require "tmpdir"
+require_relative "support/unbundled_env"
 
 load File.expand_path("../exe/textbringer-tree-sitter", __dir__)
 
@@ -14,6 +15,8 @@ load File.expand_path("../exe/textbringer-tree-sitter", __dir__)
 # On every other platform the Faveod-sourced parsers are built from the sources
 # Faveod pins in its parsers.toml release asset.
 class TestFaveodSourceFallback < Minitest::Test
+  include UnbundledEnv
+
   CLI = TextbringerTreeSitterCLI
   Platform = Textbringer::TreeSitter::Platform
   EXTCONF = File.expand_path("../ext/textbringer_tree_sitter/extconf.rb", __dir__)
@@ -39,7 +42,7 @@ class TestFaveodSourceFallback < Minitest::Test
 
   def teardown
     ENV["HOME"] = @original_home
-    ENV["TEXTBRINGER_TREE_SITTER_NO_DOWNLOAD"] = @original_no_download if @original_no_download
+    ENV["TEXTBRINGER_TREE_SITTER_NO_DOWNLOAD"] = @original_no_download
     @original_rbconfig.each { |key, value| RbConfig::CONFIG[key] = value }
     FileUtils.rm_rf(@temp_home)
   end
@@ -377,9 +380,15 @@ class TestFaveodSourceFallback < Minitest::Test
   def run_extconf(host_os, host_cpu)
     workdir = File.join(@temp_home, "ext")
     FileUtils.mkdir_p(workdir)
-    # A proxy nothing listens on: the run fails fast if it tries the network
-    env = { "HOME" => @temp_home, "https_proxy" => "http://127.0.0.1:9", "no_proxy" => "" }
+    # A proxy nothing listens on: the run fails fast if it tries the network.
+    # Strip Bundler env vars because `gem install` runs extconf.rb outside Bundler.
+    env = unbundled_env(
+      "HOME" => @temp_home,
+      "https_proxy" => "http://127.0.0.1:9",
+      "no_proxy" => ""
+    )
     script = <<~RUBY
+      raise "Bundler must not be loaded when testing extconf.rb" if defined?(Bundler)
       require "rbconfig"
       RbConfig::CONFIG["host_os"] = #{host_os.dump}
       RbConfig::CONFIG["host_cpu"] = #{host_cpu.dump}
