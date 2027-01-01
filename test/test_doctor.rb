@@ -1,11 +1,14 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require_relative "support/unbundled_env"
 
 # Load the CLI module
 load File.expand_path("../exe/textbringer-tree-sitter", __dir__)
 
 class TestDoctor < Minitest::Test
+  include UnbundledEnv
+
   CLI = TextbringerTreeSitterCLI
 
   def setup
@@ -151,13 +154,15 @@ class TestDoctor < Minitest::Test
   end
 
   # Bundler loads Pathname, which hides a missing require from the other tests.
+  # Clear all Bundler/Ruby startup env vars (including BUNDLER_SETUP, which
+  # RubyGems reads to reload Bundler even when RUBYOPT is unset).
   def test_cli_loads_tree_sitter_without_bundler
     FileUtils.mkdir_p(CLI.parser_dir)
     File.write(File.join(CLI.parser_dir, "libtree-sitter-ruby#{CLI.dylib_ext}"), "broken")
     exe = File.expand_path("../exe/textbringer-tree-sitter", __dir__)
     load_path = $LOAD_PATH.flat_map { |dir| ["-I", dir.to_s] }
 
-    out, = Open3.capture2e({ "RUBYOPT" => nil }, RbConfig.ruby, *load_path, exe, "generate-map", "ruby")
+    out, = Open3.capture2e(unbundled_env, RbConfig.ruby, *load_path, exe, "generate-map", "ruby")
 
     assert_match(/Could not load shared library/, out)
     refute_match(/NoMethodError|NameError/, out)

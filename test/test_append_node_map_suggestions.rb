@@ -5,8 +5,11 @@ require "open3"
 require "fileutils"
 require "rbconfig"
 require "tmpdir"
+require_relative "support/unbundled_env"
 
 class TestAppendNodeMapSuggestions < Minitest::Test
+  include UnbundledEnv
+
   SCRIPT = File.expand_path("../scripts/append_node_map_suggestions.rb", __dir__)
   MAP = "lib/textbringer/tree_sitter/node_maps/ruby.rb"
   ORIGINAL = <<~RUBY
@@ -26,7 +29,7 @@ class TestAppendNodeMapSuggestions < Minitest::Test
   end
 
   def run_script(*args)
-    Open3.capture3(RbConfig.ruby, SCRIPT, *args, chdir: @dir)
+    Open3.capture3(unbundled_env, RbConfig.ruby, SCRIPT, *args, chdir: @dir)
   end
 
   def content

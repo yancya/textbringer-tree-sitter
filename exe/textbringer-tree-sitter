@@ -27,6 +27,10 @@ module TextbringerTreeSitterCLI
     java javascript json pascal php python ruby rust
   ].freeze
 
+  # Faveod parsers whose grammar is not at the root of its repository.
+  # Only used when building from source on a platform without a prebuilt.
+  FAVEOD_SOURCE_SUBDIRS = { "php" => "php" }.freeze
+
   # Build command for grammars whose scanner is C++ (src/scanner.cc).
   # On Linux, use the cc driver so parser.c is compiled as C: g++ rejects
   # the designated initializers in current parser.c files.
@@ -336,6 +340,14 @@ module TextbringerTreeSitterCLI
         return true
       end
 
+      unless faveod_prebuilt?
+        print_no_prebuilt_notice
+        pins = fetch_faveod_pins
+        return false unless pins
+
+        return build_faveod_parser_from_source(language, pins[language.to_s])
+      end
+
       url = "https://github.com/Faveod/tree-sitter-parsers/releases/download/#{FAVEOD_VERSION}/tree-sitter-parsers-#{FAVEOD_VERSION.delete('v')}-#{faveod_platform}.tar.gz"
 
       puts "Downloading #{normalized} from Faveod..."
@@ -380,6 +392,155 @@ module TextbringerTreeSitterCLI
           puts "  Error: #{normalized} not found in tarball"
           false
         end
+      end
+    end
+
+    def faveod_prebuilt?
+      Textbringer::TreeSitter::Platform.faveod_prebuilt?
+    end
+
+    def print_no_prebuilt_notice
+      puts "Faveod publishes no prebuilt parsers for #{faveod_platform} " \
+           "(only #{Textbringer::TreeSitter::Platform::FAVEOD_PREBUILT_PLATFORMS.join(', ')})."
+      puts "Building from the sources pinned by Faveod #{FAVEOD_VERSION} instead (needs git and cc)."
+      puts ""
+    end
+
+    def faveod_pins_url
+      "https://github.com/Faveod/tree-sitter-parsers/releases/download/#{FAVEOD_VERSION}/parsers.toml"
+    end
+
+    # Read the [parsers] table of Faveod's parsers.toml (tsdl format):
+    #   bash   = "0.23.3"                           -> tree-sitter/tree-sitter-bash at v0.23.3
+    #   cobol  = { from = "https://...", ref = "..." }
+    # @return [Hash{String => Hash}] language => { repo:, ref: }
+    def parse_faveod_pins(toml)
+      pins = {}
+      table = nil
+      toml.each_line do |line|
+        line = line.strip
+        if (header = line[/\A\[([^\]]+)\]/, 1])
+          table = header.strip
+          next
+        end
+        next unless table == "parsers"
+        next unless (match = line.match(/\A([\w-]+)\s*=\s*(.+)\z/))
+
+        name, value = match[1], match[2]
+        if (version = value[/\A"([^"]+)"/, 1])
+          ref = version.start_with?("v") ? version : "v#{version}"
+          pins[name] = { repo: "https://github.com/tree-sitter/tree-sitter-#{name}", ref: ref }
+        else
+          from = value[/\bfrom\s*=\s*"([^"]+)"/, 1]
+          ref = value[/\bref\s*=\s*"([^"]+)"/, 1]
+          pins[name] = { repo: from.chomp("/"), ref: ref } if from && ref
+        end
+      end
+      pins
+    end
+
+    # Download the parsers.toml that Faveod attaches to the pinned release
+    # @return [Hash, nil] pins, or nil when it cannot be fetched
+    def fetch_faveod_pins
+      url = faveod_pins_url
+      Dir.mktmpdir do |tmpdir|
+        file = File.join(tmpdir, "parsers.toml")
+        URI.open(url, "rb") do |remote|
+          File.open(file, "wb") { |f| f.write(remote.read) }
+        end
+        verify_checksum(file, url)
+        parse_faveod_pins(File.read(file))
+      end
+    rescue => e
+      puts "  Error: Failed to read Faveod's parsers.toml: #{e.message}"
+      puts "    #{url}"
+      nil
+    end
+
+    # Build one Faveod parser from the repository and ref Faveod pins for it.
+    # @param language [String] Faveod parser name (e.g. "c-sharp")
+    # @param pin [Hash, nil] { repo:, ref: } from parse_faveod_pins
+    def build_faveod_parser_from_source(language, pin)
+      normalized = Textbringer::TreeSitter::LanguageAliases.normalize(language)
+      dest_path = File.join(parser_dir, "libtree-sitter-#{normalized}#{dylib_ext}")
+
+      unless pin
+        puts "#{normalized}: Error: not listed in Faveod's parsers.toml (#{FAVEOD_VERSION})"
+        return false
+      end
+
+      puts "Building #{normalized} parser..."
+      puts "  Source: #{pin[:repo]} @ #{pin[:ref]}"
+
+      Dir.mktmpdir do |tmpdir|
+        repo_dir = File.join(tmpdir, "repo")
+        FileUtils.mkdir_p(repo_dir)
+
+        # Fetch just the pinned ref; works for both tags and commit SHAs
+        [
+          ["init", "-q"],
+          ["remote", "add", "origin", pin[:repo]],
+          ["fetch", "-q", "--depth", "1", "origin", pin[:ref]],
+          ["-c", "advice.detachedHead=false", "checkout", "-q", "FETCH_HEAD"]
+        ].each do |args|
+          output, status = Open3.capture2e("git", "-C", repo_dir, *args)
+          next if status.success?
+
+          puts "  Error: Failed to fetch #{pin[:ref]} from #{pin[:repo]}"
+          puts output unless output.empty?
+          return false
+        end
+
+        subdir = FAVEOD_SOURCE_SUBDIRS[language.to_s]
+        src_dir = subdir ? File.join(repo_dir, subdir) : repo_dir
+        unless File.exist?(File.join(src_dir, "src", "parser.c"))
+          puts "  Error: src/parser.c not found in #{pin[:repo]} @ #{pin[:ref]}"
+          return false
+        end
+
+        # Build next to the sources so a failed build leaves nothing behind
+        built = File.join(tmpdir, File.basename(dest_path))
+        output, status = Open3.capture2e(*guess_build_cmd(src_dir, built))
+        unless status.success? && File.exist?(built)
+          puts "  Error: Build failed"
+          puts output
+          return false
+        end
+
+        FileUtils.mkdir_p(parser_dir)
+        FileUtils.cp(built, dest_path)
+        FileUtils.chmod(0o755, dest_path)
+        puts "  -> #{dest_path}"
+        true
+      end
+    rescue Errno::ENOENT => e
+      puts "  Error: #{e.message} (git and a C compiler are required)"
+      false
+    end
+
+    # get-all for platforms without a Faveod prebuilt
+    def build_all_faveod_parsers_from_source
+      print_no_prebuilt_notice
+      pins = fetch_faveod_pins
+      return false unless pins
+
+      failed = []
+      FAVEOD_PARSERS.each do |lang|
+        if parser_installed?(lang)
+          puts "#{Textbringer::TreeSitter::LanguageAliases.normalize(lang)}: already installed"
+          next
+        end
+        failed << lang unless build_faveod_parser_from_source(lang, pins[lang])
+      end
+
+      puts ""
+      if failed.empty?
+        puts "Done!"
+        true
+      else
+        puts "Failed: #{failed.sort.join(', ')}"
+        puts "Retry one with: textbringer-tree-sitter get <lang>"
+        false
       end
     end
 
@@ -615,6 +776,8 @@ module TextbringerTreeSitterCLI
         puts "  2. Extract to #{parser_dir}"
         return false
       end
+
+      return build_all_faveod_parsers_from_source unless faveod_prebuilt?
 
       puts "Installing all Faveod prebuilt parsers..."
       puts ""
@@ -941,6 +1104,9 @@ module TextbringerTreeSitterCLI
       out << "=== textbringer-tree-sitter doctor ==="
       out << ""
       out << "Platform: #{platform} (Faveod: #{faveod_platform})"
+      unless faveod_prebuilt?
+        out << "  (no Faveod prebuilt for this platform: get / get-all build from source)"
+      end
       out << "Parser directory: #{parser_dir}"
       out << "  (CONFIG[:tree_sitter_parser_dir] in ~/.textbringer.rb is not checked)"
       out << ""
@@ -998,6 +1164,7 @@ module TextbringerTreeSitterCLI
           textbringer-tree-sitter get <lang>          Download/build parser + generate node_map
           textbringer-tree-sitter get <lang> --no-map Download/build parser only (skip node_map)
           textbringer-tree-sitter get-all             Install all Faveod prebuilt parsers
+                                                      (built from source where Faveod has no prebuilt)
           textbringer-tree-sitter generate-map <lang> (Re)generate node_map for installed parser
           textbringer-tree-sitter init                Create user config file for custom languages
           textbringer-tree-sitter path                Show parser directory

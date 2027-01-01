@@ -453,6 +453,15 @@ class NodeMapsTest < Minitest::Test
     assert_equal :builtin, node_map[:none]
   end
 
+  def test_python_removed_except_group_clause
+    node_map = Textbringer::TreeSitter::NodeMaps.for(:python)
+
+    # Removed in tree-sitter-python 0.25.0 (unified into except_clause)
+    assert_nil node_map[:except_group_clause]
+    assert_equal :property, node_map[:except_clause]
+    assert_equal :keyword, node_map[:except]
+  end
+
   # Rust
   def test_rust_basic_mappings
     node_map = Textbringer::TreeSitter::NodeMaps.for(:rust)

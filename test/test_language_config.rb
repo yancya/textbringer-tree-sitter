@@ -351,12 +351,17 @@ class TestLanguageConfig < Minitest::Test
 
   private
 
+  # These tests cover the prebuilt tarball path. Pin it, because on a platform
+  # Faveod has no prebuilt for (linux-arm64, macos-x64) get-all builds from
+  # source instead and never reaches the stubbed tarball download.
   def with_download(download)
-    URI.stub(:open, download) do
-      previous = ENV.delete("TEXTBRINGER_TREE_SITTER_NO_DOWNLOAD")
-      yield
-    ensure
-      ENV["TEXTBRINGER_TREE_SITTER_NO_DOWNLOAD"] = previous
+    Textbringer::TreeSitter::Platform.stub(:faveod_prebuilt?, true) do
+      URI.stub(:open, download) do
+        previous = ENV.delete("TEXTBRINGER_TREE_SITTER_NO_DOWNLOAD")
+        yield
+      ensure
+        ENV["TEXTBRINGER_TREE_SITTER_NO_DOWNLOAD"] = previous
+      end
     end
   end
 end

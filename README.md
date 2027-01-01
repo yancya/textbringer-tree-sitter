@@ -30,6 +30,17 @@ The following parsers are **automatically installed** during `gem install`:
 
 These are downloaded from [Faveod/tree-sitter-parsers](https://github.com/Faveod/tree-sitter-parsers) and placed in `~/.textbringer/parsers/{platform}/`.
 
+Faveod publishes prebuilt parsers for **macOS arm64** and **Linux x64** only.
+On other platforms (Linux arm64, Intel Mac) `gem install` installs no parsers and tells you so.
+Build them from source instead (needs `git` and a C compiler):
+
+```bash
+textbringer-tree-sitter get-all     # every Faveod parser
+textbringer-tree-sitter get ruby    # or one at a time
+```
+
+The sources are the repositories and refs Faveod pins in the `parsers.toml` of the same release.
+
 ### Opt-out of Automatic Downloads
 
 To skip automatic parser downloads (useful in offline or restricted environments), set the environment variable:
@@ -61,6 +72,7 @@ textbringer-tree-sitter get markdown
 textbringer-tree-sitter get markdown --no-map
 
 # Install all Faveod prebuilt parsers at once
+# (built from source on platforms without a prebuilt)
 textbringer-tree-sitter get-all
 ```
 
