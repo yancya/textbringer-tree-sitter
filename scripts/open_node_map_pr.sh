@@ -10,23 +10,33 @@ PREFIX="auto/node-map-sync"
 BASE_BRANCH="${BASE_BRANCH:-main}"
 LABEL="$(date +%Y-%m-%d)"
 
-branch="$(gh pr list --base "$BASE_BRANCH" --state open --limit 100 --json headRefName,isCrossRepository \
-  --jq "[.[] | select(.isCrossRepository | not) | .headRefName | select(startswith(\"$PREFIX\"))][0] // \"\"")"
-existing="$branch"
+if [[ "${DRY_RUN:-}" != true ]]; then
+  branch="$(gh pr list --base "$BASE_BRANCH" --state open --limit 100 --json headRefName,isCrossRepository \
+    --jq "[.[] | select(.isCrossRepository | not) | .headRefName | select(startswith(\"$PREFIX\"))][0] // \"\"")"
+  existing="$branch"
 
-if [[ -n "$existing" ]]; then
-  git fetch --depth 1 origin "$branch"
-  git checkout -B "$branch" FETCH_HEAD
-else
-  branch="${PREFIX}-${GITHUB_RUN_ID:-$(date +%s)}"
-  git checkout -b "$branch"
+  if [[ -n "$existing" ]]; then
+    git fetch --depth 1 origin "$branch"
+    git checkout -B "$branch" FETCH_HEAD
+  else
+    branch="${PREFIX}-${GITHUB_RUN_ID:-$(date +%s)}"
+    git checkout -b "$branch"
+  fi
 fi
 
-for file in tmp/grammars/*-new-nodes.txt; do
-  lang="$(basename "$file" -new-nodes.txt)"
-  mapfile -t nodes < "$file"
+while IFS= read -r lang; do
+  file="tmp/grammars/${lang}-new-nodes.txt"
+  nodes=()
+  while IFS= read -r node; do nodes+=("$node"); done < "$file"
   ruby scripts/append_node_map_suggestions.rb "$lang" "$LABEL" "${nodes[@]}"
-done
+done < tmp/grammars/changed.txt
+
+if [[ "${DRY_RUN:-}" == true ]]; then
+  git --no-pager diff -- lib/textbringer/tree_sitter/node_maps
+  bundle exec rake test
+  echo "Dry run: not pushing"
+  exit 0
+fi
 
 git add lib/textbringer/tree_sitter/node_maps
 if git diff --cached --quiet; then
@@ -36,11 +46,6 @@ fi
 git --no-pager diff --cached
 
 bundle exec rake test
-
-if [[ "${DRY_RUN:-}" == "true" ]]; then
-  echo "Dry run: not pushing"
-  exit 0
-fi
 
 git config user.name "github-actions[bot]"
 git config user.email "github-actions[bot]@users.noreply.github.com"

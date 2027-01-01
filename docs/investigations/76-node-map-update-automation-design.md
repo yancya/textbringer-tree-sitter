@@ -10,6 +10,26 @@
 
 ---
 
+## #101 マージ後の試作と検証（2026-12-31）
+
+設計メモは #101、自動化本体は #108 でマージされた。以下の「結論」以降は設計時の記録。今回の試作は `main` の `f41148b` を基に、手動実行の既定値を `dry_run: true` に変更した。定期実行の条件は維持した。
+
+ドライランは現在のチェックアウトにコメントを書き込み、差分を表示してテストを実行する。既存 PR の検索、ブランチ切り替え、ステージング、push、PR・Issue 作成は行わない。既存 PR 上の手編集との突き合わせは通常実行時に限る。
+
+### 再現手順
+
+依存 gem を導入した使い捨てのクローンで実行する。生成したコメントは作業ツリーに残る。上流を確認するときは別のクローンで、先頭の模擬入力を省いて実行する。
+
+```bash
+SIMULATE_LANG=ruby SIMULATE_NODES='defined? new_string new_string mystery' ruby scripts/check_node_maps.rb &&
+  if test -s tmp/grammars/changed.txt; then DRY_RUN=true bash scripts/open_node_map_pr.sh; fi
+```
+
+- 模擬入力では `ruby.rb` だけに `new_string`（string）と `mystery`（未分類）をコメントとして追記した。既知の `defined?` と重複を除外し、再実行後もファイルの内容は同一だった。
+- 上流17言語のうち13言語を取得した。差分は `csharp.rb` だけで、候補は `directive_kind`、`directive_name`、`directive_separator`、`directive_value`、`documentation_comment` の5件。配布版での有効化は保留した。cobol、groovy、haml、php は取得できず、差分の有無は不明。参照先の更新は §4.5 の別作業とする。
+- macOS arm64、Ruby 4.1.0 で模擬入力の初回・再実行・上流取得後にそれぞれ 258 tests、1,577 assertions、失敗・エラー・スキップ 0。ステージされた変更はなかった。途中で seed 52781 により Markdown のカスタム登録が CLI テストへ残る問題を再現し、テスト開始時の初期化後に同じ seed で成功した。
+- ShellCheck は PR 用スクリプトで成功。actionlint は Faveod ジョブの既存の SC2086 が4件で、基準版と同じ。GitHub Actions 上の実行、更新 PR への追補、Issue フォールバックは未検証。
+
 ## 結論
 
 - **#76 の自動化構想自体は実現可能であり、条件付き採用可**。
