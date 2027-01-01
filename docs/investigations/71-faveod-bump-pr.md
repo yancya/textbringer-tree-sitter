@@ -80,6 +80,95 @@
 
 導入前には隔離環境で手動実行から bot の PR 作成、CI 承認、Linux x64 での候補版ロードと同じ解析までを通す。今回これらの外部操作は行っていない。
 
+### CI でスキップした 39 件の内訳
+
+[CI run 52984297990](https://github.com/yancya/textbringer-tree-sitter/actions/runs/52984297990)（`e9b09f3`）では、Ubuntu の Ruby 3.3、3.4、4.0 がいずれも 272 件・1509 assertions、失敗・エラー 0、スキップ 39 件だった。CI は parser をインストールしない。ログに個々の名前は出ないため、以下は macOS arm64・Ruby 4.0.10 で同じ集計を再現して特定した。
+
+依存 gem を用意し、ユーザーの parser を参照しないようにして実行する。リポジトリ内にも parser バイナリがない状態で比較した。
+
+```sh
+HOME="$(mktemp -d)" bundle exec rake test TESTOPTS=-v
+```
+
+| コミット | parser | テスト数 | assertions | スキップ |
+| --- | --- | ---: | ---: | ---: |
+| main `f41148b` | なし | 253 | 1324 | 39 |
+| #113 `e9b09f3` | なし | 272 | 1509 | 39 |
+| #113 `e9b09f3` | ローカルに導入済み | 272 | 1730 | 0 |
+
+いずれも失敗・エラーは 0 件。main と #113 の `Skipped` 欄をクラス名・メソッド名・理由でソートして照合すると、39 件すべてが一致した。Faveod 関連の 22 件は parser なしでも全件成功した。CI で候補版の動作を保証するには、別途 Linux x64 でのロードと解析が必要になる。
+
+<details>
+<summary>スキップした全メソッドと、最初にスキップを決めた条件</summary>
+
+**`ERBInjectionIntegrationTest`（10 件）**
+
+- `embedded-template parser not installed`
+  - `test_additional_delimiters_and_graphql_directive`
+  - `test_default_level_3_highlights_erb_ruby_and_html_text_without_property`
+  - `test_erb_comment_directive_preserves_comment_body_face`
+  - `test_graceful_degradation_when_html_parser_unavailable`
+  - `test_html_range_clipping_preserves_highlights_around_embedded_erb`
+  - `test_mode_registered_with_erb_or_embedded_template_alias_works`
+  - `test_no_injected_highlights_when_injection_disabled`
+  - `test_ruby_control_flow_keywords_across_tags_highlight_as_keyword`
+  - `test_ruby_line_comment_does_not_swallow_following_erb_tag`
+  - `test_split_html_tags_and_attributes_highlight_intact`
+
+**`HeredocInjectionIntegrationTest`（6 件）**
+
+- `ruby parser not installed`
+  - `test_interpolated_heredoc_highlights_keywords_after_the_interpolation`
+  - `test_no_injected_highlights_when_disabled`
+  - `test_offsets_survive_multibyte_text_before_and_inside_the_heredoc`
+  - `test_plain_dash_and_quoted_heredocs_highlight_sql_keywords`
+  - `test_squiggly_heredoc_highlights_sql_keywords_at_host_offsets`
+  - `test_unknown_tag_keeps_the_host_string_face_only`
+
+**`MarkdownIntegrationTest`（4 件）**
+
+- `Markdown parser not installed`
+  - `test_markdown_custom_highlight_produces_highlights`
+  - `test_markdown_heading_is_highlighted`
+  - `test_markdown_mode_can_use_tree_sitter`
+  - `test_markdown_parser_available`
+
+**`NodeMapValidatorTest`（10 件）**
+
+- `Parser not available`
+  - `test_anonymous_vs_named_nodes`
+  - `test_embedded_template_essential_nodes_exist`
+  - `test_hcl_essential_nodes_exist`
+  - `test_ruby_essential_nodes_exist`
+- `Parser not available on this platform`
+  - `test_bash_node_map_validity`
+  - `test_embedded_template_node_map_validity`
+  - `test_hcl_node_map_validity`
+  - `test_javascript_node_map_validity`
+  - `test_python_node_map_validity`
+  - `test_ruby_node_map_validity`
+
+**`PluginIntegrationTest`（7 件）**
+
+- `embedded-template parser not installed`
+  - `test_erb_mode_gets_tree_sitter_enabled`
+- `Markdown parser not installed`
+  - `test_existing_highlight_gets_overridden`
+  - `test_existing_mode_without_tree_sitter_gets_enabled`
+  - `test_mode_instance_can_highlight_after_setup`
+  - `test_multibyte_markdown_highlight`
+  - `test_tree_sitter_enabled_on_existing_mode`
+  - `test_window_highlight_calls_mode_highlight`
+
+**`TreeSitterAdapterTest`（2 件）**
+
+- `Ruby parser not installed`
+  - `test_custom_highlight_uses_byte_offsets_for_multibyte`
+- `HTML parser not installed`
+  - `test_html_tag_and_attribute_names_are_painted_by_default`
+
+</details>
+
 ### 導入時の workflow 接続案（このドラフトでは `.github/workflows/` 未変更）
 
 導入承認後は `.github/workflows/sync-upstream.yml` の `check-faveod-releases` を以下の最小構成に差し替える（外部値はすべて `env:` 経由で渡し、`${{ ... }}` をシェル/JS 本文に展開しない）:
