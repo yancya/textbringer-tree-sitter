@@ -1,9 +1,13 @@
-# #82 Injection S5: ドキュメントとリリース手順チェックリスト（下書き）
+# #82 Injection S5: ドキュメントとリリース手順チェックリスト
 
 - 対象: [#82](https://github.com/yancya/textbringer-tree-sitter/issues/82)（親 issue [#77](https://github.com/yancya/textbringer-tree-sitter/issues/77)）
 - 確認日: 2027-01-01（初版は 2026-12-31、`main` が `c6b80ae` の時点）
 - 比較した版: タグ `v3.1.0`（`e9440f2`）、`main`（`f41148b`、`version.rb` は 3.2.0）
-- 性質: ドキュメントの追加と、リリース手順の下書き。バージョン bump、タグ、gem push、GitHub Release の編集はしていない。
+- 性質: ドキュメントの追加と、リリース手順の記録。
+
+> **追記（2027-01-01）: v3.2.0 は公開済み。** タグ `v3.2.0` は `f41148b` を指し、gem も RubyGems にある。
+> 以下の表と「判断が必要な点」は公開前の時点の記録で、チェックリストだけ結果に合わせて更新した。
+> ガイド（この PR）はリリースのあとにマージしたので、3.2.0 のリリースノートには載っていない。
 
 ## 結論
 
@@ -68,19 +72,19 @@ RubyGems の公開履歴は 2.0.0（2026-03-12）、3.0.0（2026-12-12）、3.1.
 
 ### 1. 事前確認
 
-- [ ] `git fetch --tags origin` を実行する。ローカルにタグが無いと差分の基準を誤る（この作業中、`v3.1.0` がローカルに無かった）
-- [ ] RubyGems の最新版が 3.1.0 のままか確認する: `gem search -r -e textbringer-tree-sitter`
+- [x] `git fetch --tags origin` を実行する。ローカルにタグが無いと差分の基準を誤る（この作業中、`v3.1.0` がローカルに無かった）
+- [x] RubyGems の最新版が 3.1.0 のままか確認する: `gem search -r -e textbringer-tree-sitter`
 - [x] PR #107（S4）がマージされ、#81 が close されている（2026-12-31）
 - [x] PR #91 が close されている
-- [ ] `main` の CI（Ruby 3.3 / 3.4 / 4.0）が green。`f41148b` では成功している。この PR のマージ後にもう一度見る
+- [x] `main` の CI（Ruby 3.3 / 3.4 / 4.0）が green。`f41148b` で成功
 - [ ] `compatibility-check.yml` を再開して green を確認する
-- [ ] 実パーサーを入れた環境で `bundle exec rake test` が skip 0 で通る。CI は SQL や HTML のパーサーを入れないので、統合テストは skip される。2027-01-01 の時点では、`main` にこの PR を載せた状態で 261 runs、skip 0 だった
+- [x] 実パーサーを入れた環境で `bundle exec rake test` が skip 0 で通る。CI は SQL や HTML のパーサーを入れないので、統合テストは skip される。2027-01-01 の時点では、`main` にこの PR を載せた状態で 261 runs、skip 0 だった
 
 ### 2. ドキュメント
 
 - [x] [docs/language-injection.md](../language-injection.md) の冒頭の表で、ERB を `3.2.0` にする。`version.rb` が 3.2.0 になったので、この PR で書き換えた。別の番号で出す場合は、ガイドの `3.2.0`（2 か所）も直す
 - [x] S4 で利用者に見える変化を確認する。設定項目は無く、上限（64 件、4 MiB）は定数。ガイドに「Caching」の節を足した
-- [ ] README の「Language Injection」節とガイドが食い違っていないか読み直す
+- [x] README の「Language Injection」節とガイドが食い違っていないか読み直す
 
 ### 3. バージョン bump
 
@@ -88,35 +92,42 @@ RubyGems の公開履歴は 2.0.0（2026-03-12）、3.0.0（2026-12-12）、3.1.
 
 ### 4. タグとリリース
 
-- [ ] `main` を pull し、`version.rb` が `3.2.0` で、この PR のガイドが入っていることを確認する。bump のあとに #111 とこの PR が載るので、先頭は bump のコミットではない
-- [ ] `git tag v3.2.0 && git push origin v3.2.0`
-- [ ] `release.yml` が green。gem push は Trusted Publisher 経由で Actions が行う。手で `gem push` しない
-- [ ] RubyGems に 3.2.0 が出ている
+- [x] `main` の `version.rb` が `3.2.0` であることを確認する。bump のあとに #111 が載ったので、先頭は bump のコミットではない
+- [x] タグ `v3.2.0` を打つ。GitHub の「Publish release」から作った
+- [x] `release.yml` が green。gem push は Trusted Publisher 経由で Actions が行う。手で `gem push` しない
+- [x] RubyGems に 3.2.0 が出ている
 
 ### 5. リリースノート
 
-- [ ] Actions が自動生成した GitHub Release の本文を、下の下書きで置き換える。英語で統一する
-- [ ] `Full changelog` のリンクが `v3.1.0...v3.2.0` になっている
+- [x] GitHub Release の本文を英語で書く。公開時に書いた本文を使い、下の下書きは使わなかった
+- [x] `Full changelog` のリンクが `v3.1.0...v3.2.0` になっている
 
 ### 6. クリーン環境でのスモークテスト
 
 `HOME` と `GEM_HOME` を空のディレクトリに向けると、手元の `~/.textbringer` を汚さずに試せる。
 画面の色は [75-verify/pty_txtb.rb](75-verify/pty_txtb.rb) で読める。`txtb` を pty で起動し、端末に出た色番号と文字列の組を出力する。
 
-- [ ] `gem install textbringer-tree-sitter -v 3.2.0` が通り、既定の 5 パーサーが入る
-- [ ] `textbringer-tree-sitter get sql` のあと、`.rb` の `<<~SQL` の中が SQL として色付く
-- [ ] `textbringer-tree-sitter get embedded-template` と `get html` のあと、`.erb` が色付く
-- [ ] `get embedded-template` が `Using default node_map` と表示し、`~/.textbringer/tree_sitter/node_maps/` にファイルを作らない（#111）
-- [ ] `textbringer-tree-sitter doctor --strict` が 0 で終わる
+- [x] `gem install textbringer-tree-sitter -v 3.2.0` が通り、既定の 5 パーサーが入る
+- [x] `textbringer-tree-sitter get sql` のあと、`.rb` の `<<~SQL` の中が SQL として色付く
+- [x] `textbringer-tree-sitter get embedded-template` と `get html` のあと、`.erb` が色付く
+- [x] `get embedded-template` が `Using default node_map` と表示し、`~/.textbringer/tree_sitter/node_maps/` にファイルを作らない（#111）
+- [ ] `textbringer-tree-sitter doctor --strict` が 0 で終わる。**3.2.0 では失敗する**（下記）
+
+2027-01-01 に Linux（x64、Ruby 3.3.6）で、公開済みの 3.2.0 を空の環境に入れて流した。
+
+`doctor` と `generate-map` は、Bundler を通さないと `undefined method 'Pathname'` で落ちた。
+`ruby_tree_sitter` が `pathname` を require せずに使っているためで、3.1.0 でも同じである。
+開発中は Bundler が `pathname` を読み込むので気付けなかった。`txtb` の中では Textbringer が読み込むので、ハイライトには影響しない。
+CLI で `pathname` を require して直した（3.2.0 より後の版に入る）。
 
 ### 7. 後片付け
 
 - [ ] #82 と #77 を close する
 - [ ] この文書の手順で詰まった点があれば `AGENTS.md` の「リリース手順」に反映する
 
-## リリースノートの下書き（v3.2.0）
+## リリースノートの下書き（v3.2.0、不採用）
 
-`main`（`f41148b`）の内容に合わせてある。
+公開した本文は [v3.2.0 のリリース](https://github.com/yancya/textbringer-tree-sitter/releases/tag/v3.2.0) にある。
 
 ```markdown
 ## Highlights
@@ -170,7 +181,6 @@ README の既存の記述に、実際の挙動と食い違う箇所は見つか�
 
 確認していないこと:
 
-- 実際の Textbringer の画面での見た目。テストは `Window#redisplay` と同じ順で on/off を再生した結果を見ている。
-- Linux と、公開後の gem をクリーン環境に入れた場合の動作。チェックリストの 6 で行う。
+- macOS での、公開後の gem のクリーン環境での動作。Linux ではチェックリストの 6 で確認した。
 - キャッシュで描画がどれだけ速くなるか。#107 の計測では 50 件の heredoc で 7.1 ms → 5.7 ms で、残りは木を歩いて塗る時間だった。ここでは測り直していないので、ガイドとリリースノートには速さの主張を書いていない。
 - 「Known issues」の 2 件を縛るテストは足していない。直す対象の挙動なので、固定しないでおく。

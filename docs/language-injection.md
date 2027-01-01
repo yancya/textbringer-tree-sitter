@@ -164,6 +164,8 @@ There is nothing to configure. The 64 most recently used pieces of embedded code
 ## Troubleshooting
 
 Start with `textbringer-tree-sitter doctor`. It lists the parsers and node maps that are installed.
+In 3.2.0 and earlier it can stop with an error about `Pathname` on Ruby 3.x.
+Run it as `RUBYOPT=-rpathname textbringer-tree-sitter doctor` there.
 
 If a region stays plain:
 

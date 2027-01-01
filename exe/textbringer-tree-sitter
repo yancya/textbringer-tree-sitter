@@ -8,6 +8,7 @@ require "open3"
 require "yaml"
 require "digest"
 require "json"
+require "pathname" # ruby_tree_sitter uses Pathname without requiring it
 require "rubygems/package"
 require "zlib"
 
