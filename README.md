@@ -256,6 +256,7 @@ SQL
 This works for any tag that matches a language name (`SQL`, `HTML`, `JSON`, ...), as long as
 that language has a node map and its parser is installed (e.g. `textbringer-tree-sitter get sql`).
 Other tags, such as `EOS`, keep the plain string color. Restart Textbringer after installing a parser.
+Tags are matched without regard to case, and aliases such as `JS` work.
 
 ERB files (`.erb`) are highlighted as Ruby inside the tags and HTML outside them. Install the
 parsers with `textbringer-tree-sitter get embedded-template` and `textbringer-tree-sitter get html`.
@@ -276,6 +277,11 @@ Textbringer::TreeSitter::InjectionMaps.register(:ruby, [
 
 `language` is a Symbol or a Proc that receives the host node and the source text and returns a
 Symbol or `nil`.
+
+Injection is one level deep: a heredoc inside an ERB tag is not highlighted as SQL.
+
+See [docs/language-injection.md](docs/language-injection.md) for the recognized tags, the rule
+options, a recipe for mapping your own heredoc tags, and troubleshooting.
 
 ## Customization
 
